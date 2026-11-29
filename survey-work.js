@@ -8,8 +8,8 @@ globalThis.surveyWork = (() => {
     4: [['control', '获取外业测量坐标']],
     5: [['capture', '完成航带采集']],
     6: [['bank', '核验滨河步道'], ['corner', '核验建筑转角'], ['glare', '核验桥台护岸']],
-    7: [['matching', '配对同名点并解算']],
-    8: [['products', '生成网格与正射图']],
+    7: [['stitched', '自动拼接照片'], ['gcp1', '关联控制点1'], ['gcp2', '关联控制点2'], ['gcp3', '关联控制点3']],
+    8: [['products', '构建三角网']],
     9: [['residuals', '核算检查点误差']],
     10: [['registry', '登记对象类别']],
     11: [['assembly', '装配并发布场景']],
@@ -82,14 +82,6 @@ globalThis.surveyWork = (() => {
     ctx.fillStyle = '#486051';
     ctx.fillText('临江大道', 46, 95);
     ctx.fillText('河段', 564, 150);
-  }
-
-  function pin(node, x, y, label, fn) {
-    const button = action(node, label, fn);
-    button.className = 'sw-pin';
-    button.style.left = x + '%';
-    button.style.top = y + '%';
-    return button;
   }
 
   function extent(ui) {
@@ -180,86 +172,52 @@ globalThis.surveyWork = (() => {
     }
   }
 
-  function matching(ui) {
-    ui.hint('两幅教学像片由同一幅航拍图的重叠裁片生成。先点左片标志，再点右片同一地物；找到两对同名点后解算。');
-    const pair=element('div',ui.main,'','sw-pair');
-    const targets=[[39,35],[62,54],[51,72]];
-    const labels=[['A','B','C'],['γ','α','β']];
-    let pending=null;
-    const matched=new Set();
-    for(let side=0;side<2;side++){
-      const section=element('div',pair);
-      element('strong',section,side?'右片':'左片');
-      const photo=element('div',section,'','sw-match');
-      // Each crop shows 80% of the source image, with its origin offset by 0 or 20%.
-      photo.style.backgroundImage='url("'+ui.photoUrl(0)+'")';
-      photo.style.backgroundPosition=side?'right top':'left top';
-      targets.forEach(([x,y],i)=>pin(photo,(x-(side?20:0))/.8,y,labels[side][i],e=>{
-        if(!side) {
-          pending=i;photo.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===e.currentTarget)));
-          ui.say('已选左片 '+labels[0][i]+'。在右片查找同一处地物。');
-        } else if(pending===null) ui.say('请先在左片选择标志。');
-        else if(pending!==i) ui.say('两处标志不在同一地物上，请比较重叠区域的纹理和邻近标志。');
-        else {
-          matched.add(i);pending=null;ui.signal?.({kind:'matching',label:'核对同名点 '+labels[0][i],progress:matched.size/targets.length});
-          e.currentTarget.setAttribute('aria-pressed','true');
-          ui.say('已建立 '+matched.size+' 对独立匹配。');
-        }
-      }));
-    }
-    action(ui.main,'运行定位解算',()=>{
-      if(matched.size<2) return ui.say('至少需要两对不同地物的匹配以完成此缩略练习。');
-      ui.finish('已核对 '+matched.size+' 对特征。其余样例匹配参与模拟解算，'+(ui.chosen==='control'?'引入地面控制点约束。':'采用机载初始位置。'));
-    });
-  }
-
   function products(ui) {
-    ui.hint('根据同名点采样模型表面，再分别建立三角网和顶视底图。可在生成后切换查看成果。');
-    const {ctx}=plan(ui.main,'点云、网格与正射底图预览');
-    ctx.fillStyle='#e7eee6';ctx.fillRect(0,0,640,300);
-    let cloud=false;
-    const products=new Set();
-    const nodes=[];
-    for(let y=0;y<11;y++){
-      const row=[];
-      for(let x=0;x<19;x++){
-        const roof=((x>1&&x<5)||(x>8&&x<12)) && y>2&&y<7;
-        const z=roof?53:3*Math.sin(x*.35+y*.62);
-        row.push([150+x*20-y*8,113+y*12+x*2-z]);
-      }
-      nodes.push(row);
-    }
-    function render(mesh) {
-      ctx.fillStyle='#233b37';ctx.fillRect(0,0,640,300);
-      ctx.fillStyle='#bbe4bb';ctx.strokeStyle='#7baf97';ctx.lineWidth=1;
+    ui.hint('以第 7 步的已定位点云为起点，构建三角网后查看所选成果。');
+    const map=citySurveyMap;
+    const bounds=ui.visual.bounds||map.presets[ui.visual.answers[0]]||map.extent;
+    let diagram;
+    action(ui.main,'构建三角网',()=>{
+      diagram ??= plan(ui.main,'测区三角网示意');
+      const {ctx}=diagram;
+      const nodes=Array.from({length:11},(_,row)=>Array.from({length:19},(_,column)=>{
+        const x=bounds.minX+(bounds.maxX-bounds.minX)*column/18;
+        const z=bounds.minZ+(bounds.maxZ-bounds.minZ)*row/10;
+        const {elevation}=map.surveySurface(x,z);
+        return [150+column*20-row*8,113+row*12+column*2-elevation*3.5];
+      }));
+      ctx.fillStyle='#233b37';
+      ctx.fillRect(0,0,640,300);
+      ctx.fillStyle='#bbe4bb';
+      ctx.strokeStyle='#7baf97';
+      ctx.beginPath();
       nodes.forEach((row,y)=>row.forEach(([x,v],i)=>{
-        if(mesh && i && y){
-          ctx.beginPath();ctx.moveTo(...row[i-1]);ctx.lineTo(x,v);ctx.lineTo(...nodes[y-1][i]);ctx.lineTo(...row[i-1]);ctx.stroke();
+        if(i && y){
+          ctx.moveTo(...row[i-1]);
+          ctx.lineTo(x,v);
+          ctx.lineTo(...nodes[y-1][i]);
+          ctx.lineTo(...nodes[y-1][i-1]);
+          ctx.lineTo(...row[i-1]);
+          ctx.lineTo(...nodes[y-1][i]);
         }
         ctx.fillRect(x-1,v-1,3,3);
       }));
-    }
-    action(ui.main,'生成采样点云',()=>{cloud=true;render(false);ui.signal?.({kind:'cloud',label:'生成表面采样点云',progress:.35});ui.say('已生成 '+nodes.flat().length+' 个教学表面采样点。');});
-    [['mesh','构建三角网'],['map','生成正射底图']].forEach(([id,label])=>action(ui.main,label,()=>{
-      if(!cloud) return ui.say('请先生成采样点云。');
-      products.add(id);ui.signal?.({kind:id,label,progress:(products.size+1)/3});
-      if(id==='mesh') render(true); else terrain(ctx);
-      const msg=id==='mesh'?'已连接相邻采样点并显示三角网。':'已切换为正射底图示意，显示道路、建筑和岸线。';
-      if(products.size===2) ui.finish(msg+' 两项成果均已生成。'); else ui.say(msg+' 请继续生成另一项成果。');
-    }));
+      ctx.stroke();
+      ui.finish('三角网已构建，可查看所选成果并应用。');
+    });
   }
 
   function residuals(ui) {
     const plane=ui.chosen==='plane';
-    const {points,plane:planeRms,height:heightRms}=ui.visual.accuracy;
+    const {points,names,plane:planeRms,height:heightRms}=ui.visual.accuracy;
     ui.hint('检查点独立于解算。平面 RMSE = √[Σ(ΔE² + ΔN²) / n]，高程 RMSE = √[ΣΔH² / n]。请算出所选指标并判断是否通过。');
-    table(ui.main,['检查点','ΔE（m）','ΔN（m）','ΔH（m）'],points.map((row,i)=>['Q-0'+(i+1),...row.map(v=>v.toFixed(2))]));
+    table(ui.main,['检查点','ΔE（m）','ΔN（m）','ΔH（m）'],points.map((row,i)=>[names[i],...row.map(v=>v.toFixed(2))]));
     const field=num(ui.main,(plane?'平面':'高程')+' RMSE（m，保留两位小数）','');
     const limit=plane?.30:.20;
     const status=appendChoice(ui.main,'限差 '+limit.toFixed(2)+' m',[['yes','通过'],['no','超限']]);
     action(ui.main,'提交误差核算',()=>{
       const rms=plane?planeRms:heightRms;
-      if(!Number.isFinite(field.valueAsNumber)||Math.abs(field.valueAsNumber-rms)>0.0051) return ui.say('计算值有误。先对两个检查点分别求误差平方，再取均值并开平方。');
+      if(!Number.isFinite(field.valueAsNumber)||Math.abs(field.valueAsNumber-rms)>0.0051) return ui.say('计算值有误。先对各检查点分别求误差平方，再取均值并开平方。');
       if(status.value!==(rms<=limit?'yes':'no')) return ui.say('请比较误差与限差重新判断。');
       ui.finish('RMSE '+rms.toFixed(2)+' m，已记录'+(rms<=limit?'通过':'超限')+'。');
     });
@@ -320,7 +278,7 @@ globalThis.surveyWork = (() => {
     });
   }
 
-  const exercises=[extent,null,null,null,flight,null,matching,products,residuals,registry,assembly];
+  const exercises=[extent,null,null,null,flight,null,null,products,residuals,registry,assembly];
   function open(number,kit) {
     const [id,label]=requirements[number][0];
     const main=element('section',kit.body,'','sw-work');

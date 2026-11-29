@@ -1,7 +1,7 @@
 'use strict';
 
 function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,flightSettings,readOnly}) {
-  const ortho = 'assets/survey-ortho-photo.jpg';
+  const ortho = citySurveyMap.orthophoto;
   const oblique = 'assets/survey-1.jpg';
   const {coverageSites, coverageCasesForBounds, planSurveyFlight} = cityExperiment;
   const included = coverageCasesForBounds(bounds);

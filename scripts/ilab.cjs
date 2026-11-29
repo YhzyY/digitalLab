@@ -6,7 +6,7 @@ require('../experiment.js');
 require('../survey-work.js');
 require('../monitoring-work.js');
 require('../fieldwork.js');
-const { modules, steps, times, result, importedMaterials, surveyPointsInBounds, surveyRows, surveyLimit, normalizeFlightSettings, coverageCasesForBounds } = globalThis.cityExperiment;
+const { modules, steps, times, result, importedMaterials, surveyPointsInBounds, surveyRows, surveyLimit, normalizeFlightSettings, coverageCasesForBounds, alignmentControls, controlsCanLocate } = globalThis.cityExperiment;
 const { requirements } = globalThis.cityFieldwork;
 const curriculumVersion = 'v2.2';
 
@@ -99,8 +99,16 @@ function checkedBounds(value) {
   return { minX, maxX, minZ, maxZ };
 }
 
-function saveProgress(attempt, { draft, action } = {}, now = Date.now()) {
+function saveProgress(attempt, { draft, action, resetStep } = {}, now = Date.now()) {
   if (attempt.submission) throw new LabError('提交已登记，实验记录已冻结。', 409);
+  if (resetStep !== undefined) {
+    let next;
+    try { next = globalThis.cityExperiment.resetStepProgress(attempt.draft, resetStep); }
+    catch (error) { throw new LabError(error.message); }
+    attempt.draft = next;
+    attempt.records = attempt.records.slice(0, resetStep - 1);
+    return;
+  }
   if (!draft || !Array.isArray(draft.answers) || draft.answers.length > steps.length ||
       !draft.answers.every((answer, i) => steps[i].options.some(([id]) => id === answer))) {
     throw new LabError('实验步骤数据不正确。');
@@ -133,6 +141,10 @@ function saveProgress(attempt, { draft, action } = {}, now = Date.now()) {
   if (action?.step === 4 && answers[3] === 'field' && surveyPoints.length !== surveyLimit * 2) {
     throw new LabError('请先布设 3 个控制点和 3 个检查点。');
   }
+  if (action?.step === 7 && answers[6] === 'anchored' &&
+      !controlsCanLocate(alignmentControls(surveyPoints,bounds,answers[3]),bounds)) {
+    throw new LabError('控制点缺失或过于接近同一直线，请重新布设。');
+  }
   const choices = {}, tasks = {}, active = {};
   for (const step of steps) {
     if (step.number > lastAccessible) break;
@@ -142,6 +154,7 @@ function saveProgress(attempt, { draft, action } = {}, now = Date.now()) {
     const legacyCoverage = step.number === 6 && ['bank','corner'].includes(answers[5]);
     const expected = step.number === 6
       ? (legacyCoverage ? ['supplement'] : coverageCasesForBounds(bounds))
+      : step.number === 7 && ['control','position'].includes(answers[6]) ? ['matching']
       : (requirements[step.number] || []).map(([id]) => id);
     const completed = step.number === 2 ? importedMaterials(marks, previous[1])
       : Array.isArray(marks) ? expected.filter(id => marks.includes(id)) : [];
@@ -195,7 +208,7 @@ function buildResult(attempt, username, appid, title = '孪生城市多源数据
   const scoredSteps = steps.map(({ number, title, options }, index) => {
     const answer = draft.answers[index];
     const { minute, tasks, ...record } = records[index];
-    const evidence = result(number, draft.answers.slice(0, number), minute);
+    const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
     const maxScore = Math.floor(100 / steps.length) + (index < 100 % steps.length ? 1 : 0);
     return {
       seq: number, title, ...record, expectTime: 60, maxScore, score: maxScore, evaluation: '已完成',

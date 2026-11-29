@@ -41,13 +41,16 @@ function mountFieldSurvey({body,setPlacement,bounds,points,done,locked,savePoint
       setPlacement('');
       status.textContent = points.length === surveyLimit * 2
         ? '六个点位已布设，可以派出外业人员。' : label + '已布设，请继续布设另一类点位。';
-    } else status.textContent = label + total + '已布设，请在 CAD 图上选择' + label + (total+1) + '。';
+    } else {
+      const {surface}=citySurveyMap.surveySurface(x,z);
+      status.textContent = label + total + '已布设（'+surface+'），请在 CAD 图上选择' + label + (total+1) + '。';
+    }
     refresh();
   }
 
   body.querySelectorAll('[data-place]').forEach(button => button.addEventListener('click', () => {
     mode = button.dataset.place;
-    status.textContent = '请在 CAD 图的测区内点击布设' + surveyKinds[mode] + '，共 3 个点。';
+    status.textContent = '请在 CAD 图的测区内布设 3 个' + surveyKinds[mode] + '。';
     setPlacement(mode,place);
     refresh();
   }));
@@ -69,8 +72,8 @@ function mountFieldSurvey({body,setPlacement,bounds,points,done,locked,savePoint
     const rows = surveyRows(points).sort((a,b) => Number(b.kind === 'control') - Number(a.kind === 'control'));
     table.innerHTML = `<caption>外业测量记录表（教学仿真坐标，单位 m）</caption>
       <thead><tr><th scope="col">点位</th><th scope="col">平面坐标（X, Y）</th><th scope="col">海拔高（H）</th></tr></thead>
-      <tbody>${rows.map(({name,X,Y,H}) => `<tr><th scope="row">${name}</th>
-        <td>${X.toFixed(2)}, ${Y.toFixed(2)}</td><td>${H.toFixed(2)}</td></tr>`).join('')}</tbody>`;
+      <tbody>${rows.map(({name,X,Y,H,surface}) => `<tr><th scope="row">${name}</th>
+        <td>${X.toFixed(2)}, ${Y.toFixed(2)}</td><td>${H.toFixed(2)} <small>（${surface}）</small></td></tr>`).join('')}</tbody>`;
     body.append(table);
   } else if (done) output.textContent = '已按先前的实验流程完成本步。';
   refresh();

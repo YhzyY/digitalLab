@@ -225,6 +225,56 @@ test('step two saves partial imports and requires all three before applying', ()
   assert.deepEqual(attempt.records[1].tasks, ['cad', 'traffic', 'dem']);
 });
 
+test('field elevations follow the same roof, bridge and ground surfaces used by the model', () => {
+  const {surveyRows,alignmentControls}=globalThis.cityExperiment;
+  const {bridgeDeckElevation,groundElevation,extent}=globalThis.citySurveyMap;
+  const points=[
+    {kind:'control',x:-137.5,z:-55},
+    {kind:'control',x:42,z:-39},
+    {kind:'control',x:-8,z:12},
+    {kind:'check',x:-139.5,z:-93},
+  ];
+  const rows=surveyRows(points);
+  assert.deepEqual(rows.map(row=>row.surface),['屋顶','桥面','地面','屋顶']);
+  assert.ok(rows[0].H>13 && rows[0].H<17);
+  assert.ok(rows[3].H>30 && rows[3].H<35);
+  assert.equal(rows[1].elevation,bridgeDeckElevation(42)+.025);
+  assert.equal(rows[2].elevation,groundElevation(-8,12));
+  assert.equal(groundElevation(42,-39),-1.8);
+  assert.deepEqual(alignmentControls(points,extent,'field'),rows.slice(0,3));
+});
+
+test('survey points in the CAD river record riverbed elevations, with bridge and bank handled separately', () => {
+  const {surveyRows}=globalThis.cityExperiment;
+  const {leftBank,rightBank,groundElevation}=globalThis.citySurveyMap;
+  const z=1.23;
+  const rows=surveyRows([
+    {kind:'control',x:35.50,z},
+    {kind:'control',x:35.50,z:39},
+    {kind:'check',x:leftBank(z)+.1,z},
+    {kind:'check',x:rightBank(z)+.1,z},
+  ]);
+  assert.deepEqual(rows.map(row=>row.surface),['河床','桥面','河床','地面']);
+  assert.equal(groundElevation(35.50,z),-1.8);
+  assert.equal(rows[0].H.toFixed(2),'0.98');
+  assert.equal(rows[2].elevation,groundElevation(rows[2].x,z));
+  assert.ok(rows[1].H>rows[0].H);
+});
+
+test('field surveying records the lakebed while coordinate conversion uses the visible lake reference', () => {
+  const {surveyRows,alignLakeReference}=globalThis.cityExperiment;
+  const {lake,groundElevation}=globalThis.citySurveyMap;
+  const rows=surveyRows([
+    {kind:'control',x:lake.x,z:lake.z},
+    {kind:'check',x:lake.x+lake.rx*.8,z:lake.z},
+    {kind:'check',x:lake.x+lake.rx*1.2,z:lake.z},
+  ]);
+  assert.deepEqual(rows.map(row=>row.surface),['湖床','湖床','地面']);
+  assert.equal(rows[0].elevation,groundElevation(lake.x,lake.z));
+  assert.ok(rows[0].elevation<rows[1].elevation && rows[1].elevation<lake.level);
+  assert.equal(alignLakeReference().target[2],lake.level);
+});
+
 test('street-block DEM follows ground surfaces and keeps bridge decks out of river elevations', () => {
   const { groundElevation } = globalThis.citySurveyMap;
   assert.equal(groundElevation(-175, -120), .04);
@@ -232,7 +282,7 @@ test('street-block DEM follows ground surfaces and keeps bridge decks out of riv
   assert.equal(groundElevation(39, 39), -1.8);
   assert.equal(groundElevation(39, 4), -1.8);
   assert.ok(Math.abs(groundElevation(63.1047, 4) - .32) < .02);
-  assert.equal(groundElevation(-46, 1), .565);
+  assert.equal(groundElevation(-46, 1), globalThis.citySurveyMap.lake.level-1.5);
 });
 
 test('step three cannot complete until all three lake selections and verification are recorded', () => {
@@ -374,4 +424,81 @@ test('coverage review only requires cases inside the saved manual survey boundar
   draft.tasks[6] = ['bank','glare'];
   saveProgress(attempt, {draft, action:{step:6}});
   assert.deepEqual(attempt.records[5].tasks,['bank','glare']);
+});
+
+test('photo alignment requires three registered control points after the photo matching stage', () => {
+  const attempt = createAttempt();
+  const draft = structuredClone(attempt.draft);
+  const {steps, controlsCanLocate} = globalThis.cityExperiment;
+  const {presets} = globalThis.citySurveyMap;
+  const {requirements} = globalThis.cityFieldwork;
+  draft.bounds = presets.block;
+  draft.purposes = ['traffic'];
+  draft.surveyPoints = fieldPoints;
+  assert.equal(controlsCanLocate(fieldPoints.filter(point=>point.kind==='control'),draft.bounds),true);
+  assert.equal(controlsCanLocate([{x:0,z:0},{x:20,z:20},{x:40,z:40}],draft.bounds),false);
+  for (const step of steps.slice(0,6)) {
+    draft.answers.push(step.number===1 ? 'block' : step.options[0][0]);
+    draft.tasks[step.number] = requirements[step.number].map(([id])=>id);
+    saveProgress(attempt,{draft,action:{step:step.number}});
+  }
+  draft.tasks[7] = ['stitched','gcp1','gcp2'];
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.tasks[7],draft.tasks[7]);
+  draft.answers.push('anchored');
+  assert.throws(()=>saveProgress(attempt,{draft,action:{step:7}}),/第 7 步/);
+  draft.tasks[7].push('gcp3');
+  saveProgress(attempt,{draft,action:{step:7}});
+  assert.equal(attempt.records[6].tasks.length,4);
+});
+
+test('resetting any accessible step removes its suffix and preserves earlier records and data', () => {
+  const { steps, modules, normalizeFlightSettings } = globalThis.cityExperiment;
+  const draft = {
+    ...createAttempt().draft,
+    answers: steps.map(step => step.options[0][0]),
+    choices: Object.fromEntries(steps.map(step => [step.number, step.options[0][0]])),
+    tasks: Object.fromEntries(steps.map(step => [step.number, ['example-task']])),
+    active: Object.fromEntries(modules.map(module => [module.id, module.end])),
+    bounds: { ...globalThis.citySurveyMap.presets.river },
+    pendingBounds: { ...globalThis.citySurveyMap.presets.block },
+    purposes: ['traffic', 'water'],
+    surveyPoints: fieldPoints,
+    flightSettings: normalizeFlightSettings(),
+    appliedFlightSettings: normalizeFlightSettings(),
+    minute: 2,
+  };
+  const records = steps.map(step => ({ step: step.number, timeUsed: 12, repeatCount: 1 }));
+  for (let number = 1; number <= steps.length; number++) {
+    const attempt = { ...createAttempt(), draft: structuredClone(draft), records: structuredClone(records) };
+    saveProgress(attempt, { resetStep: number });
+    assert.deepEqual(attempt.draft.answers, draft.answers.slice(0, number - 1));
+    assert.deepEqual(attempt.records, records.slice(0, number - 1));
+    for (let earlier = 1; earlier < number; earlier++) {
+      assert.deepEqual(attempt.draft.tasks[earlier], draft.tasks[earlier]);
+      assert.equal(attempt.draft.choices[earlier], draft.choices[earlier]);
+    }
+    assert.ok(Object.keys(attempt.draft.tasks).every(key => Number(key) < number));
+    assert.ok(Object.keys(attempt.draft.choices).every(key => Number(key) < number));
+    assert.deepEqual(attempt.draft.bounds, number === 1 ? null : draft.bounds);
+    assert.deepEqual(attempt.draft.pendingBounds, number === 1 ? null : draft.pendingBounds);
+    assert.deepEqual(attempt.draft.purposes, number === 1 ? [] : draft.purposes);
+    assert.deepEqual(attempt.draft.surveyPoints, number <= 4 ? [] : draft.surveyPoints);
+    assert.deepEqual(attempt.draft.appliedFlightSettings, number <= 5 ? undefined : draft.appliedFlightSettings);
+    assert.deepEqual(attempt.draft.flightSettings, number <= 5 ? undefined : draft.flightSettings);
+    const current = modules.find(module => number >= module.start && number <= module.end);
+    assert.equal(attempt.draft.active[current.id], number);
+    assert.ok(Object.values(attempt.draft.active).every(value => value <= number));
+    saveProgress(attempt, { resetStep: number });
+    assert.equal(attempt.records.length, number - 1);
+  }
+});
+
+test('step reset validates its boundary before mutating the attempt', () => {
+  const attempt = createAttempt();
+  const original = structuredClone(attempt);
+  for (const resetStep of [0, -1, 2, 22, 1.5, '1', null]) {
+    assert.throws(() => saveProgress(attempt, { resetStep }), /尚未开放/);
+    assert.deepEqual(attempt, original);
+  }
 });

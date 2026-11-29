@@ -57,10 +57,11 @@ globalThis.cityExperiment = (() => {
   }
   function surveyRows(points) {
     const counts = { control: 0, check: 0 };
-    return points.map(({kind,x,z}) => ({
-      kind, x, z, name: surveyKinds[kind] + ++counts[kind],
-      X: x, Y: -z, H: citySurveyMap.groundElevation(x,z) + (bankCrest - citySurveyMap.bankProfile(4)[4][1]),
-    }));
+    const datumOffset=bankCrest-citySurveyMap.bankProfile(4)[4][1];
+    return points.map(({kind,x,z}) => {
+      const {surface,elevation}=citySurveyMap.surveySurface(x,z);
+      return {kind,x,z,name:surveyKinds[kind]+ ++counts[kind],X:x,Y:-z,H:elevation+datumOffset,surface,elevation};
+    });
   }
   const flightParameters = [
     {id:'height', label:'飞行高度', unit:'m', min:60, max:140, best:100},
@@ -113,6 +114,19 @@ globalThis.cityExperiment = (() => {
       return x >= crop.x && x <= crop.x+crop.width && y >= crop.y && y <= crop.y+crop.height;
     });
   }
+  function alignmentControls(points,bounds,fieldChoice) {
+    if (fieldChoice === 'field') return surveyRows(points).filter(point=>point.kind==='control');
+    const width=bounds.maxX-bounds.minX, depth=bounds.maxZ-bounds.minZ;
+    return surveyRows([[.20,.24],[.76,.32],[.48,.74]].map(([u,v]) =>
+      ({kind:'control',x:bounds.minX+u*width,z:bounds.minZ+v*depth})));
+  }
+  function controlsCanLocate(points,bounds) {
+    if (points.length!==3) return false;
+    const [a,b,c]=points;
+    const area=Math.abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x));
+    const base=Math.max(Math.hypot(b.x-a.x,b.z-a.z),Math.hypot(c.x-a.x,c.z-a.z),Math.hypot(c.x-b.x,c.z-b.z));
+    return base>0 && area/base >= Math.min(bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ)*.035;
+  }
   const steps = [
     ['划定范围和用途', '选择调查范围', '确定项目的边界在哪，以及建出来的模型是给谁用的（是做宏观城市规划，还是微观的交通仿真）。', [['river', '滨水片区 · 岸线与低洼路段'], ['block', '街区片区 · 路口与沿街建筑'], ['manual', '手动圈选区域']]],
     ['收集现有资料', '建立资料清单', '寻找测区内已有的、可复用的基础地理数据，避免重复劳动。', [['base', '导入三份基础资料'], ['full', '基础资料加历史汛情记录']]],
@@ -120,7 +134,7 @@ globalThis.cityExperiment = (() => {
     ['布设控制点与检查点', '安排测量点位', '在街区图上布设 3 个控制点和 3 个检查点，再派出外业人员获取真实三维空间坐标数据。', [['field', '外业测量 3 个控制点和 3 个检查点'], ['spread', '两端布控并留出独立检查点'], ['cluster', '集中布控并留出远端检查点']]],
     ['设计航线并采集', '选择航摄方案', '在工程范围内排布航带，操作无人机（或无人机集群）按照规划航线对测区进行拍照', [['grid', '平行航带 · 垂直摄影'], ['oblique', '交叉航带 · 增加倾斜摄影']]],
     ['检查覆盖情况并补采', '检查航片缺口', '检查测区内的待核查区域，判断航片问题，选择补拍方式，再根据局部影像验收。', [['all', '核查并补采测区内的区域'], ['bank', '加拍岸脚和护岸衔接处'], ['corner', '绕拍楼角和立面遮挡区']]],
-    ['对齐照片并定位', '选择解算约束', '自动寻找不同照片里的同一个物体，算出每张照片精确的拍摄位置，并提取出海量密集的“点云”。', [['control', '匹配特征并引入控制点'], ['position', '匹配特征并仅用机载初值定位']]],
+    ['对齐照片并生成点云', '照片拼接与控制点定位', '观察多角度照片如何形成立体点云，再用外业控制点将点云定位到测区。', [['anchored', '自动拼接并关联三个外业控制点'], ['control', '匹配特征并引入控制点'], ['position', '匹配特征并仅用机载初值定位']]],
     ['生成三维和地图成果', '选择核对成果', '在点云骨架的基础上，构建三角网（把点连成面），再把照片的颜色“贴”上去（纹理映射），生成三维模型。', [['surface', '查看纹理网格和建筑立面'], ['ortho', '查看正射地图和岸线轮廓']]],
     ['检查模型精度', '选择验算指标', '把生成的三维模型拿来，用第4步测的“检查点”去量一下它的平面和高程误差。', [['plane', '检查平面误差 · 限差 0.30 m'], ['height', '检查高程误差 · 限差 0.20 m']]],
     ['城市对象建档', '检查对象属性', '为道路、建筑、河段和低洼区建立稳定编号，选择一组对象核对几何和业务属性。', [['transport', '核对道路与建筑档案'], ['water', '核对河段与低洼区档案']]],
@@ -169,23 +183,26 @@ globalThis.cityExperiment = (() => {
 
   // Simulated residuals at two held-out checkpoints. Uncorrected reference
   // offsets are common to both checkpoints and remain visible after solving.
-  function checkAccuracy(answers) {
+  function checkAccuracy(answers,surveyPoints=[]) {
     const gain = (answers[3] === 'cluster' ? 3 : 1) * (answers[6] === 'position' ? 4 : 1);
     const raw = answers[2] === 'local';
-    const points = [[0.08, 0.06, 0.06], [-0.12, 0.09, -0.08]].map(([x,y,z]) => [
+    const observed = answers[6]==='anchored' ? surveyRows(surveyPoints).filter(point=>point.kind==='check') : [];
+    const offsets = [[0.08, 0.06, 0.06], [-0.12, 0.09, -0.08], [0.07, -0.10, .05]];
+    const names = observed.length===3 ? observed.map(point=>point.name) : ['Q-01','Q-02'];
+    const points = offsets.slice(0,names.length).map(([x,y,z]) => [
       x * gain + (raw ? 3 : 0), y * gain + (raw ? 4 : 0), z * gain + (raw ? 0.8 : 0),
     ]);
     const rms = values => Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
-    return { points, plane: rms(points.map(([x,y]) => Math.hypot(x,y))), height: rms(points.map(point => point[2])) };
+    return { points, names, plane: rms(points.map(([x,y]) => Math.hypot(x,y))), height: rms(points.map(point => point[2])) };
   }
 
-  function result(number, answers, minute = 0) {
+  function result(number, answers, minute = 0, surveyPoints) {
     const choice = answers[number - 1];
     const entry = (headline, detail) => ({ headline, detail });
     if (!choice) return entry('等待操作', '完成本步操作后可查看结果。');
     const time = times[minute];
     const s = evidence(answers, minute);
-    const accuracy = checkAccuracy(answers);
+    const accuracy = checkAccuracy(answers,surveyPoints);
     const routeLabel = s.route === 'b' ? '云桥路 B 断面' : '临江大道 A 断面';
     const scope = answers[0] === 'manual' ? '手动圈选区域' : answers[0] === 'block' ? '完整街区' : '滨水测区';
     switch (number) {
@@ -197,13 +214,14 @@ globalThis.cityExperiment = (() => {
       case 5: return choice === 'grid' ? entry('平行航带已采集', '垂直影像可用于地面拼接，转角立面需要额外视角。') : entry('交叉航带已采集', '垂直与倾斜影像共同覆盖街区，可比对同一建筑的多个立面。');
       case 6: if (choice === 'all') return entry('测区内待核查区域已补采并验收', '已核对所选测区内的补拍影像。');
         return entry(choice === 'bank' ? '岸脚补采完成' : '建筑转角补采完成', choice === 'bank' ? '增加岸脚斜向影像，建筑转角仍需检查原航带覆盖。' : '增加楼角侧向影像，岸脚仍需检查原航带覆盖。');
-      case 7: return entry(choice === 'control' ? '控制点已参与定位' : '已按机载初值定位', '独立检查点平面均方根误差为 ' + accuracy.plane.toFixed(2) + ' m，可在精度检查时对照限差。');
+      case 7: if (choice === 'anchored') return entry('模型已落地', '已用三个外业控制点完成定位。独立检查点用于第 9 步精度核验。');
+        return entry(choice === 'control' ? '控制点已参与定位' : '已按机载初值定位', '独立检查点平面均方根误差为 ' + accuracy.plane.toFixed(2) + ' m，可在精度检查时对照限差。');
       case 8: return entry(choice === 'surface' ? '已打开三维纹理网格' : '已打开正射底图', '网格和底图共享工程参考系；本次补采集中在' + (answers[5] === 'all' ? '已划定测区内发现覆盖或影像质量问题的位置。' : answers[5] === 'corner' ? '建筑转角。' : '护岸岸脚。'));
       case 9: {
         const plane = choice === 'plane';
         const value = plane ? accuracy.plane : accuracy.height;
         const limit = plane ? 0.30 : 0.20;
-        return entry((plane ? '平面' : '高程') + ' RMSE ' + value.toFixed(2) + ' m', '两处独立检查点，教学限差 ' + limit.toFixed(2) + ' m。' + (value <= limit ? '本项通过。' : '本项超限，需复核坐标、控制点分布和定位约束。'));
+        return entry((plane ? '平面' : '高程') + ' RMSE ' + value.toFixed(2) + ' m', accuracy.points.length + ' 处独立检查点，教学限差 ' + limit.toFixed(2) + ' m。' + (value <= limit ? '本项通过。' : '本项超限，需复核坐标、控制点分布和定位约束。'));
       }
       case 10: return choice === 'transport' ? entry('已核对道路与建筑档案', '道路断面记录通行方向，建筑记录轮廓与高度，设备可沿对象编号关联。') : entry('已核对河段与低洼区档案', '河段记录岸顶高程 3.10 m，低洼路段单独记录路面积水深度。');
       case 11: {
@@ -224,14 +242,45 @@ globalThis.cityExperiment = (() => {
     }
   }
 
-  function visual(answers, minute = 0) {
-    return { stage: answers.length, answers: [...answers], minute, draft: false, draftStep: null, accuracy: checkAccuracy(answers), ...evidence(answers, minute) };
+  function visual(answers, minute = 0, surveyPoints) {
+    return { stage: answers.length, answers: [...answers], minute, draft: false, draftStep: null, accuracy: checkAccuracy(answers,surveyPoints), ...evidence(answers, minute) };
   }
 
-  function previewVisual(applied, candidate, minute = 0) {
+  function previewVisual(applied, candidate, minute = 0, surveyPoints) {
     const changedIndex = candidate.findIndex((answer, index) => applied[index] !== answer);
-    return { ...visual(candidate, minute), draft: true, draftStep: changedIndex === -1 ? candidate.length : changedIndex + 1 };
+    return { ...visual(candidate, minute, surveyPoints), draft: true, draftStep: changedIndex === -1 ? candidate.length : changedIndex + 1 };
   }
 
-  return { modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, result, visual, previewVisual };
+  function resetStepProgress(draft, number) {
+    if (!Number.isInteger(number) || number < 1 || number > steps.length ||
+        number > draft.answers.length + 1) {
+      throw new RangeError('无法重置尚未开放的实验步骤。');
+    }
+    const keepEarlier = values => Object.fromEntries(
+      Object.entries(values || {}).filter(([step]) => Number(step) < number)
+    );
+    const next = {
+      ...draft,
+      answers: draft.answers.slice(0, number - 1),
+      tasks: keepEarlier(draft.tasks),
+      choices: keepEarlier(draft.choices),
+      active: Object.fromEntries(Object.entries(draft.active || {}).filter(([, step]) => step < number)),
+    };
+    const module = modules.find(item => number >= item.start && number <= item.end);
+    next.active[module.id] = number;
+    if (number === 1) {
+      next.bounds = null;
+      next.pendingBounds = null;
+      next.purposes = [];
+    }
+    if (number <= 4) next.surveyPoints = [];
+    if (number <= 5) {
+      delete next.flightSettings;
+      delete next.appliedFlightSettings;
+    }
+    if (number <= 14) next.minute = 0;
+    return next;
+  }
+
+  return { resetStepProgress, modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, result, visual, previewVisual };
 })();

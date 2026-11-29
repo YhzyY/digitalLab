@@ -116,7 +116,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       part('landscape', foliage, ['#8cb14a', '#639d41', '#c4c758'][j], leftBank(z) - 3.4 + random() * 1.5, 1.52, z + j * 1.17, r, r * .8, r * 1.3);
     }
   }
-  const bridgeY = x => .30 + 2.35 * Math.max(0, Math.min(1, (x - 1) / 19, (71 - x) / 13));
+  const bridgeY = citySurveyMap.bridgeDeckElevation;
   function bridge(z) {
     const steps = Array.from({ length: 36 }, (_, i) => 1 + i * 2);
     const rows = offset => steps.map(x => [x, bridgeY(x) + offset, z]);
@@ -202,7 +202,8 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       const [xx, zz] = coord(a, b);
       part(id, geo, tint, xx, y, zz, W, H, D, phi);
     };
-    const h = floors * 2.5 + .55, base = .48, tint = facade[buildings % facade.length], accent = trims[buildings % trims.length];
+    const h = citySurveyMap.buildingHeight(floors), base = citySurveyMap.buildingBase;
+    const tint = facade[buildings % facade.length], accent = trims[buildings % trims.length];
     const roof = roofs[buildings % roofs.length];
     buildings++;
     footprints.push({ x, z, w: turned ? d : w, d: turned ? w : d, h });
@@ -251,7 +252,8 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       }
     }
   }
-  for (const {i, j, park, x, z, w, d} of parcels) {
+  for (const parcel of parcels) {
+    const {i, j, park, x, z, w, d} = parcel;
     if (park) continue;
     box('landscape', '#dfd8c6', x, .18, z, w, .26, d);
     box('landscape', '#aaca7f', x, .34, z, w - 2, .20, d - 2);
@@ -273,19 +275,12 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       tree(x + 9, z, 1.07);
     }
     for (const side of [-1, 1]) {
-      const rear = j === 0 && side === -1 && i !== 3;
-      if (rear) {
-        building(x - 12, z + side * (d / 2 - 9), 9, 10, 11 + i, false, true);
-        if (i === 0)
-          building(x + 9, z + side * (d / 2 - 9), 10, 10, 13, false, true);
-        else
-          building(x + 11, z + side * (d / 2 - 9), 20, 9, 5);
+      for (const plan of citySurveyMap.buildingsForSide(parcel,side)) {
+        building(plan.x,plan.z,plan.w,plan.d,plan.floors,plan.turned,plan.tower);
       }
-      else {
-        building(x - 10, z + side * (d / 2 - 8), w * .48, 9.1, 4 + Math.floor(random() * 3));
-        building(x + w * .27, z + side * (d / 2 - 8), w * .21, 8.8, 3 + Math.floor(random() * 2));
-      }
-      building(x + side * (w / 2 - 7), z, Math.max(14, d - 36), 8.8, 4 + Math.floor(random() * 3), true);
+      // Keep the existing landscaping seed sequence after fixing the floor counts.
+      const oldHeightDraws = j===0 && side===-1 && i!==3 ? 1 : 3;
+      for (let k=0;k<oldHeightDraws;k++) random();
       for (let k = -2; k <= 2; k++) {
         tree(x + k * 8.2, z + side * 3.9, .57 + random() * .18, k === 1 && j === 2);
       }
@@ -723,6 +718,12 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   let elapsed = 0, active = {}, markers = [], record = {}, key = '', currentRoute = 'a';
   function configure(v, preview) {
     const stage = preview ? 21 : v.stage || 0, a = v.answers || [], r = routes[v.route || 'a'], route = v.route || 'a';
+    if (v.aligning) {
+      Object.values(groups).forEach(group=>{ group.visible=false; });
+      active={};
+      record={stage,flat:false,markers:[],visible:[],deviceCoords};
+      return;
+    }
     currentRoute = route;
     const map = globalThis.citySurveyMap;
     const b = preview ? map.extent : map.valid(v.bounds) ? v.bounds : map.presets[a[0]] || map.extent;
@@ -875,7 +876,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   }
   return {
     update(v, dt, preview, monitorOpen = false) {
-      const sig = JSON.stringify([preview, v.stage, v.answers, v.minute, v.draft, v.draftStep, v.bounds, v.cadBasemap, v.flightSettings]);
+      const sig = JSON.stringify([preview, v.stage, v.answers, v.minute, v.draft, v.draftStep, v.bounds, v.cadBasemap, v.flightSettings, v.aligning]);
       if (sig !== key) {
         configure(v, preview);
         key = sig;

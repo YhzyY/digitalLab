@@ -17,12 +17,14 @@ globalThis.createCityView = function createCityView() {
   keyboardCursor.setAttribute('aria-hidden','true');
   keyboardCursor.hidden = true;
   root.append(keyboardCursor);
+  let alignment, alignmentOptions, alignmentCamera, cameraTransition;
+  let alignmentTour=false;
   let renderer, scene, camera, monitor, city, sun, ground;
   let visual = { stage: 0, answers: [] }, preview = false, streetTarget = null, onPick, monitorCanvas = null, monitorCtx = null;
   let raf = 0, last = 0, lastMonitor = -Infinity, drag = null, tagKey = '', shadowKey = '', preset = '';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let playing = !reduced, previewPlaying = !reduced;
-  const start = { azimuth: .23, elevation: .86, zoom: 1, street: false, x: -15, y: 4, z: 17 };
+  const start = { azimuth: .23, elevation: .86, zoom: 1, shiftY: 0, street: false, x: -15, y: 4, z: 17 };
   const pose = { ...start };
   const showcase = { ...start, zoom: 1.2 };
   const view = () => preview ? showcase : pose;
@@ -153,7 +155,7 @@ globalThis.createCityView = function createCityView() {
   function overview() {
     if (!bounds) return start;
     const w = bounds.maxX - bounds.minX, d = bounds.maxZ - bounds.minZ;
-    return {...start, x: (bounds.minX + bounds.maxX) / 2, y: visual.cadBasemap && visual.flightSettings ? 16 : start.y, z: (bounds.minZ + bounds.maxZ) / 2 + d * .05,
+    return {...start, x: (bounds.minX + bounds.maxX) / 2, y: visual.aligning ? 22 : visual.cadBasemap && visual.flightSettings ? 16 : start.y, z: (bounds.minZ + bounds.maxZ) / 2 + d * .05,
       zoom: Math.min(339 / w, 240 / d)};
   }
   function applyScope(next) {
@@ -215,9 +217,11 @@ globalThis.createCityView = function createCityView() {
     control.setAttribute('aria-pressed', String(active));
   }
   function setCamera(action) {
+    if (alignmentTour) return;
+    cameraTransition=null;
     const p = view();
     if (action === 'home')
-      Object.assign(p, overview());
+      Object.assign(p, alignmentCamera || overview());
     if (action === 'street' && !preview) {
       if (streetTarget === 'b')
         Object.assign(p, { x: -88, y: 3.4, z: -13, azimuth: .05, elevation: .055, zoom: 1, street: true });
@@ -230,6 +234,63 @@ globalThis.createCityView = function createCityView() {
       p.zoom = Math.max(.48, p.zoom / 1.2);
     request();
   }
+  function focusAlignmentControls() {
+    const wide=overview();
+    alignmentCamera={...wide,azimuth:-.15,elevation:.19,zoom:wide.zoom*1.17,y:5,shiftY:.27};
+    if (reduced) Object.assign(pose,alignmentCamera);
+    else moveCamera(alignmentCamera,580);
+    request();
+  }
+
+  function moveCamera(to,duration,complete) {
+    cameraTransition={from:{...pose},to,duration,complete,last:null,elapsed:0};
+    request();
+  }
+
+  function setAlignmentTour(active) {
+    alignmentTour=active;
+    root.querySelectorAll('[data-camera]').forEach(button=>{ button.disabled=active; });
+  }
+
+  function showAlignmentResult(complete) {
+    const finalView=overview();
+    if (reduced) {
+      Object.assign(pose,finalView);
+      request();
+      complete();
+      return;
+    }
+    const fullTurn=2*Math.PI;
+    const orbitEnd={...finalView,azimuth:pose.azimuth+fullTurn,elevation:.68};
+    const turns=Math.round((orbitEnd.azimuth-finalView.azimuth)/fullTurn);
+    const settle={...finalView,azimuth:finalView.azimuth+turns*fullTurn};
+    setAlignmentTour(true);
+    moveCamera(orbitEnd,7500,()=>{
+      moveCamera(settle,1500,()=>{
+        // The wrapped azimuth is equivalent and matches the completed scene after remounting.
+        pose.azimuth=finalView.azimuth;
+        setAlignmentTour(false);
+        queueMicrotask(complete);
+      });
+    });
+  }
+
+  function advanceCamera(time) {
+    if (!cameraTransition) return;
+    const transition=cameraTransition;
+    if (transition.last!==null) transition.elapsed+=T.MathUtils.clamp(time-transition.last,0,90);
+    transition.last=time;
+    const {from,to,duration,complete}=transition;
+    const t=Math.min(1,transition.elapsed/duration);
+    const progress=t*t*(3-2*t);
+    for (const key of ['azimuth','elevation','zoom','x','y','z','shiftY']) {
+      pose[key]=T.MathUtils.lerp(from[key],to[key],progress);
+    }
+    if (t===1) {
+      cameraTransition=null;
+      complete?.();
+    }
+  }
   function positionCamera(width, height) {
     const p = view(), aspect = width / height;
     camera.aspect = aspect;
@@ -240,6 +301,10 @@ globalThis.createCityView = function createCityView() {
     camera.position.set(p.x + horizontal * Math.sin(p.azimuth), p.y + distance * Math.sin(p.elevation), p.z + horizontal * Math.cos(p.azimuth));
     camera.lookAt(p.x, p.y, p.z);
     camera.updateProjectionMatrix();
+    if (p.shiftY) {
+      camera.projectionMatrix.elements[9]+=p.shiftY;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
     camera.updateMatrixWorld();
     root.dataset.camera = [p.azimuth, p.elevation, p.zoom].map(n => n.toFixed(3)).join(',');
     root.dataset.cameraType = 'perspective';
@@ -330,6 +395,35 @@ globalThis.createCityView = function createCityView() {
     renderer.setClearColor(0x000000, 0);
     renderer.setViewport(0, 0, width, height);
   }
+  function clearAlignment() {
+    if (!alignment) return;
+    alignment.dispose();
+    alignmentOptions.overlays.forEach(node=>node.remove());
+    alignmentOptions=alignment=null;
+    alignmentCamera=cameraTransition=null;
+    if (alignmentTour) setAlignmentTour(false);
+    delete root.dataset.alignment;
+    root.dataset.basemap=visual.cadBasemap?'cad':'';
+    delete root.dataset.alignmentTethers;
+    delete root.dataset.alignmentModel;
+    renderer.clippingPlanes=bounds ? cutPlanes : [];
+  }
+
+  function mountAlignment(options) {
+    clearAlignment();
+    if (!scene) return null;
+    alignmentOptions=options;
+    root.dataset.alignment='true';
+    alignment=createAlignmentScene({...options,scene,request});
+    canvas.before(alignment.basemap);
+    renderer.clippingPlanes=[];
+    root.dataset.basemap='aerial';
+    const {cameraView}=options;
+    Object.assign(pose,cameraView?.scopeKey===scopeKey ? cameraView.pose : {...overview(),y:22});
+    request();
+    return alignment;
+  }
+
   function draw(time) {
     raf = 0;
     if (!renderer || !root.isConnected) {
@@ -351,6 +445,7 @@ globalThis.createCityView = function createCityView() {
     const active = preview ? previewPlaying : playing;
     if (preview && active && !drag)
       showcase.azimuth += dt * .036;
+    advanceCamera(time);
     positionCamera(width, height);
     const report = city.update(visual, active ? dt : 0, preview, !!monitorCanvas?.isConnected);
     const sk = report.visible.join(',') + visual.answers?.slice(0, 12).join('|');
@@ -360,11 +455,27 @@ globalThis.createCityView = function createCityView() {
     }
     ground.visible = report.stage >= 8;
     root.style.background = report.stage >= 8 ? 'linear-gradient(155deg,#bceaff 0%,#92d9f7 54%,#b5e5f8 100%)' : 'linear-gradient(155deg,#f1f7f7,#dcebee)';
+    const alignmentMoving=alignment?.update(time);
+    let alignmentFeedback=false;
+    if (alignment) {
+      alignment.projectBasemap(camera,width,height);
+      root.dataset.alignmentTethers=alignment.tetherLengths().map(length=>length.toFixed(2)).join(',');
+      root.dataset.alignmentModel=alignment.cloudVisible() ? 'sparse' : '';
+      const project=vector=>{
+        point.copy(vector).project(camera);
+        return [(point.x*.5+.5)*width,(.5-point.y*.5)*height,
+          Math.abs(point.x)<1 && Math.abs(point.y)<1 && Math.abs(point.z)<1];
+      };
+      alignmentOptions.updateTargets(alignmentOptions.controls.map((_,i)=>({
+        cloud:project(alignment.worldPoint(i)), fixed:project(alignment.controlPoint(i)),
+      })));
+      alignmentFeedback=alignmentOptions.updateSequence?.(alignment.sequence(),project,time);
+    }
     showMonitor(time, width, height, dpr);
     renderer.render(scene, camera);
     const markers = report.markers.filter(({point: [x, , z]}) => !bounds ||
       (x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ));
-    if (!preview && visual.stage < 8 && (visual.cadBasemap || visual.stage >= 4) && visual.surveyPoints?.length) {
+    if (!preview && !alignment && visual.stage < 8 && (visual.cadBasemap || visual.stage >= 4) && visual.surveyPoints?.length) {
       for (const {x,z,name,kind} of cityExperiment.surveyRows(visual.surveyPoints)) {
         markers.push({point:[x,cadHeight,z],text:name,kind,step:4});
       }
@@ -374,7 +485,7 @@ globalThis.createCityView = function createCityView() {
     });
     updatePins(markers, width, height);
     Object.assign(root.dataset, { visualStep: String(visual.stage), layers: report.visible.join(','), vehicles: String(report.count), firstVehiclePosition: report.first, dronePosition: report.dronePosition?.join(',') || '', waterHeight: report.waterHeight.toFixed(2), roadDepth: String(report.depth), markers: markers.map(m => m.text).join(' | ') });
-    if (active && (preview || report.animated) || monitorCanvas?.isConnected)
+    if (alignmentMoving || alignmentFeedback || cameraTransition || active && (preview || report.animated) || monitorCanvas?.isConnected)
       request();
   }
   function request() { if (!raf)
@@ -389,17 +500,18 @@ globalThis.createCityView = function createCityView() {
     request();
   };
   canvas.onpointerdown = e => {
-    if (e.button !== 0)
+    if (e.button !== 0 || alignmentTour)
       return;
     drag = { x: e.clientX, y: e.clientY, moved: false };
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove = e => {
-    if (!drag)
+    if (!drag || alignmentTour)
       return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) < 2)
       return;
+    cameraTransition=null;
     const p = view();
     p.azimuth -= dx * .007;
     p.elevation = Math.max(.025, Math.min(1.48, p.elevation + dy * .006));
@@ -426,6 +538,7 @@ globalThis.createCityView = function createCityView() {
     setCamera(e.deltaY < 0 ? 'in' : 'out');
   }, { passive: false });
   canvas.onkeydown = e => {
+    if (alignmentTour) return;
     if (surveyPick) {
       const arrows = {ArrowLeft:[-.04,0],ArrowRight:[.04,0],ArrowUp:[0,-.04],ArrowDown:[0,.04]};
       keyboardTarget ??= [.5,.5];
@@ -467,6 +580,7 @@ globalThis.createCityView = function createCityView() {
         break;
       default: return;
     }
+    cameraTransition=null;
     e.preventDefault();
     request();
   };
@@ -518,6 +632,13 @@ globalThis.createCityView = function createCityView() {
       request();
     },
     setOperation,
+    mountAlignment,
+    locatedCameraView() {
+      if (alignment?.located()) return {scopeKey,pose:{...pose}};
+    },
+    focusAlignmentControls,
+    showAlignmentResult,
+    clearAlignment,
     setSurveyPlacement,
     setFlightFootprints,
     attachCamera(target) {

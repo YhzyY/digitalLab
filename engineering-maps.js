@@ -1,7 +1,7 @@
 'use strict';
 
 function drawEngineeringMap(canvas, kind) {
-  const { extent, roadsX, roadsZ, parcels, leftBank, rightBank, bankProfile, lake, shoreShape, groundElevation } = citySurveyMap;
+  const { extent, roadsX, roadsZ, parcels, buildingsForSide, leftBank, rightBank, bankProfile, lake, shoreShape, groundElevation } = citySurveyMap;
   const cad = kind === 'cad', traffic = kind === 'traffic', dem = kind === 'dem';
   const scale = 3, width = extent.maxX - extent.minX, height = extent.maxZ - extent.minZ;
   const mapX = 59, mapY = 116, mapW = width * scale, mapH = height * scale;
@@ -119,7 +119,8 @@ function drawEngineeringMap(canvas, kind) {
       ctx.restore();
       worldText('B' + String(number).padStart(2,'0'),x,z,11,{align:'center',weight:600,halo:true});
     }
-    for (const {i,j,park,x,z,w,d} of parcels) {
+    for (const parcel of parcels) {
+      const {park,x,z,w,d}=parcel;
       worldBox(x,z,w,d,park ? '#e6ece1' : cad ? '#f6f7f1' : '#f1f1ec',cad ? '#899284' : '#d9dbd3',.85);
       if (park) {
         area(path(lakeEdge),water);
@@ -140,16 +141,9 @@ function drawEngineeringMap(canvas, kind) {
         worldLine([[x,z-d/2+2],[x,z+d/2-2]],'#a2a891',.9);
       }
       for (const direction of [-1,1]) {
-        const rear = j === 0 && direction === -1 && i !== 3;
-        if (rear) {
-          building(x-12,z+direction*(d/2-9),9,10);
-          if (i === 0) building(x+9,z+direction*(d/2-9),10,10);
-          else building(x+11,z+direction*(d/2-9),20,9);
-        } else {
-          building(x-10,z+direction*(d/2-8),w*.48,9.1);
-          building(x+w*.27,z+direction*(d/2-8),w*.21,8.8);
+        for (const {x,z,w,d,turned} of buildingsForSide(parcel,direction)) {
+          building(x,z,turned?d:w,turned?w:d);
         }
-        building(x+direction*(w/2-7),z,8.8,Math.max(14,d-36));
         if (cad) for (let k=-2;k<=2;k++) {
           const point = toMap(x+k*8.2,z+direction*3.9);
           circle(...point,3.5,null,'#657e5f');
