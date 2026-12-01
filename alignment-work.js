@@ -38,25 +38,106 @@ function positionAlignmentLabel(node,[x,y,visible]) {
   node.hidden=!visible;
 }
 
-function mountLocatedAlignmentView({city,bounds,controls,completed,legacy,cameraView}) {
-  const layer=document.createElement('div');
-  layer.className='alignment-targets';
-  layer.hidden=legacy||!cityExperiment.controlsCanLocate(controls,bounds);
-  const labels=controls.map((control,index)=>{
-    const label=alignmentControlLabel(control,index,completed.has('gcp'+(index+1)));
-    label.disabled=true;
-    layer.append(label);
-    return label;
-  });
-  const animation=city.mountAlignment({
-    bounds,controls,cameraView,overlays:[layer],
-    updateTargets(points) {
-      points.forEach(({fixed},i)=>positionAlignmentLabel(labels[i],fixed));
-    },
-  });
-  if (!animation) return;
-  city.root.append(layer);
-  animation.restore(true);
+function mountReconstructionWork({body,city,bounds,controls,cameraView,retainedResult,done,locked,textured,refined,saveTexture,finish}) {
+  const animation=retainedResult||city.mountAlignment({bounds,controls,cameraView,overlays:[],reuseProduct:done||textured});
+  const build=document.createElement('button'), texture=document.createElement('button');
+  const refine=document.createElement('button');
+  const status=document.createElement('p');
+  status.className='alignment-status';
+  status.setAttribute('role','status');
+  for (const [button,label] of [[build,'构建三角网'],[texture,'纹理映射'],[refine,'AI修模']]) {
+    button.type='button';
+    button.className='button alignment-start';
+    button.textContent=label;
+  }
+  build.dataset.productMesh='';
+  texture.dataset.productTexture='';
+  refine.dataset.productRefine='';
+  build.disabled=done||textured||locked||!animation;
+  texture.disabled=true;
+  refine.disabled=true;
+  const modelNote=document.createElement('div');
+  modelNote.className='reconstruction-note';
+  modelNote.hidden=true;
+  modelNote.innerHTML=`<p><strong>🎉 三维模型生成完毕！</strong></p>
+    <p>细心的你可能会发现，模型看起来有些“粗糙”（比如树木像纸片、玻璃有拉花）。<br>
+    <strong>不用担心，这是正常现象！</strong><br>
+    因为这是电脑直接利用照片自动拼接出的“原始实景模型”。虽然外观有瑕疵，但它的空间位置极其精准，是数字孪生城市最真实的“底座”。我们可以用AI修模使模型变得更精致。</p>`;
+  refine.hidden=true;
+  const meshActions=document.createElement('div');
+  meshActions.className='reconstruction-actions';
+  meshActions.append(build,texture);
+  body.append(status,meshActions,modelNote,refine);
+  if (!animation) {
+    status.textContent='无法开启三维成果场景。';
+    return;
+  }
+  if (!retainedResult) animation.restore(true);
+  function showResult(isRefined) {
+    texture.textContent='纹理映射';
+    texture.removeAttribute('aria-busy');
+    modelNote.hidden=refine.hidden=false;
+    refine.disabled=locked||isRefined;
+    status.textContent='';
+  }
+  refine.onclick=()=>{
+    if (refine.disabled) return;
+    refine.disabled=true;
+    refine.textContent='正在修模…';
+    refine.setAttribute('aria-busy','true');
+    status.textContent='正在扫描并细化三维模型…';
+    city.root.scrollIntoView({block:'nearest'});
+    animation.refineProduct(()=>{
+      if (body.isConnected) finish();
+    });
+  };
+  texture.onclick=async()=>{
+    if (texture.disabled) return;
+    texture.disabled=true;
+    texture.textContent='正在映射纹理…';
+    texture.setAttribute('aria-busy','true');
+    status.textContent='正在把航拍影像映射到三角网…';
+    city.root.scrollIntoView({block:'nearest'});
+    const started=await animation.mapTexture(()=>{
+      if (!body.isConnected) return;
+      saveTexture();
+      showResult(false);
+      refine.disabled=true;
+      city.showTextureResult(()=>{
+        if (!body.isConnected) return;
+        refine.disabled=locked;
+        refine.focus({preventScroll:true});
+      });
+    }).catch(()=>false);
+    if (!started && body.isConnected) {
+      texture.textContent='纹理映射';
+      texture.removeAttribute('aria-busy');
+      texture.disabled=false;
+      status.textContent='暂时无法载入航拍纹理，请刷新页面后重试。';
+    }
+  };
+  if (done||textured) {
+    if (retainedResult) showResult(true);
+    else animation.restoreTextured(refined).catch(()=>false).then(ready=>{
+      if (!body.isConnected) return;
+      if (ready) showResult(refined);
+      else status.textContent='暂时无法载入纹理，请刷新页面后重试。';
+    });
+    return;
+  }
+  build.onclick=()=>{
+    build.disabled=true;
+    build.setAttribute('aria-busy','true');
+    status.textContent='正在将稀疏点云连成白色三角网…';
+    city.root.scrollIntoView({block:'nearest'});
+    animation.buildMesh(()=>{
+      if (!body.isConnected) return;
+      build.removeAttribute('aria-busy');
+      status.textContent='三角网已构建。点击「纹理映射」，将航拍颜色贴到模型上。';
+      texture.disabled=false;
+      texture.focus({preventScroll:true});
+    });
+  };
 }
 
 function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,legacy,record,finish,reposition}) {
@@ -373,7 +454,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
     sceneRoot.scrollIntoView({block:'nearest'});
     animation.land(()=>{
       if (!body.isConnected) return;
-      for (const target of targets) target.style.display='none';
+      hitLayer.hidden=true;
       message('平差完成，正在环绕展示落位后的点云…','success');
       city.showAlignmentResult(()=>{
         if (body.isConnected) finish();
@@ -481,10 +562,9 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
     folder.hidden=start.hidden=true;
     animation.restore(true);
     if (!legacy && usable) {
-      rail.hidden=hitLayer.hidden=false;
+      rail.hidden=false;
       committing=true;
       refresh();
-      for (const target of targets) target.style.display='none';
     }
     message(legacy?'已读取此前完成的定位记录。':'稀疏点云已定位到航拍底图，保留了建筑、桥梁和水岸的立体轮廓。第 8 步将生成表面并贴上纹理。','success');
     return;

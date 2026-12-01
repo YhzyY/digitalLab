@@ -2,13 +2,13 @@
 
 globalThis.monitoringWork = (() => {
   const requirements = {
-    15: [['tracks', '复核过线轨迹数']],
-    16: [['duplicate', '找出重复的设备批次']],
-    17: [['source', '选定低质量窗口的计数来源']],
-    18: [['mapping', '写入道路与河段属性']],
-    19: [['replay', '对照首末帧动态场景']],
-    20: [['alerts', '核定首次触发时刻']],
-    21: [['acceptance', '完成现场复核与版本处置']],
+    14: [['tracks', '复核过线轨迹数']],
+    15: [['duplicate', '找出重复的设备批次']],
+    16: [['source', '选定低质量窗口的计数来源']],
+    17: [['mapping', '写入道路与河段属性']],
+    18: [['replay', '对照首末帧动态场景']],
+    19: [['alerts', '核定首次触发时刻']],
+    20: [['acceptance', '完成现场复核与版本处置']],
   };
 
   function add(parent, tag, text, cls) {
@@ -102,7 +102,7 @@ globalThis.monitoringWork = (() => {
   }
 
   function duplicate(ui) {
-    const row=ui.at(1), both=row.answers[14]==='both';
+    const row=ui.at(1), both=row.answers[13]==='both';
     const batches=[
       ['08:01:22','08:01:23','F-01','正向',row.forward-row.duplicate],
       ['08:01:44','08:01:45','F-02','正向',row.duplicate],
@@ -208,7 +208,7 @@ globalThis.monitoringWork = (() => {
     });
   }
 
-  const exercises={15:tracks,16:duplicate,17:source,18:mapping,19:replay,20:thresholds,21:acceptance};
+  const exercises={14:tracks,15:duplicate,16:source,17:mapping,18:replay,19:thresholds,20:acceptance};
   function open(number,kit) {
     const [id,label]=requirements[number][0];
     const main=add(kit.body,'section','','sw-work');

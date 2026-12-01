@@ -10,6 +10,45 @@ const fieldPoints = [
 ];
 
 const secret = 'test-secret';
+test('object identities persist valid properties only on geometry inside the selected survey area', () => {
+  const {objects,normalize}=globalThis.cityRegistry;
+  const bounds=globalThis.citySurveyMap.presets.river;
+  const available=objects(bounds),building=available.find(object=>object.kind==='building'),bridge=available.find(object=>object.kind==='bridge');
+  const records=[{id:building.id,kind:'building',name:' 教学主楼 ',usage:'教学',floors:6},
+    {id:bridge.id,kind:'bridge',name:'景观桥',speed:30}];
+  const valid=normalize(records,bounds);
+  assert.equal(valid.length,2);
+  assert.equal(valid[0].name,'教学主楼');
+  assert.deepEqual(normalize([{...records[0],floors:0},{...records[1],kind:'building'},{...records[1],speed:999}],bounds),[]);
+  const outside=objects(globalThis.citySurveyMap.extent).find(object=>!available.some(item=>item.id===object.id));
+  assert.deepEqual(normalize([{...records[0],id:outside.id}],bounds),[]);
+  const draft={answers:Array(10).fill('test'),tasks:{},choices:{},active:{},objectAssets:valid};
+  assert.equal(globalThis.cityExperiment.resetStepProgress(draft,10).objectAssets,undefined);
+  assert.deepEqual(globalThis.cityExperiment.resetStepProgress(draft,11).objectAssets,valid);
+});
+
+test('registry saves a partial identity, requires both task types, and restores complete property records', () => {
+  const attempt=createAttempt(),draft=structuredClone(attempt.draft);
+  draft.purposes=['traffic'];draft.bounds={...globalThis.citySurveyMap.presets.block};draft.surveyPoints=fieldPoints;
+  for (const step of globalThis.cityExperiment.steps.slice(0,9)) {
+    draft.answers.push(step.number===1?'block':step.options[0][0]);
+    draft.tasks[step.number]=globalThis.cityFieldwork.requirements[step.number].map(([id])=>id);
+    saveProgress(attempt,{draft,action:{step:step.number}});
+  }
+  draft.objectAssets=[{id:'B-01',kind:'building',name:'教学主楼',usage:'教学',floors:6}];
+  draft.tasks[10]=['segmented','building'];
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.objectAssets,draft.objectAssets);
+  draft.answers.push('transport');
+  assert.throws(()=>saveProgress(attempt,{draft,action:{step:10}}),/第 10 步/);
+  draft.objectAssets.push({id:'BR-01',kind:'bridge',name:'景观桥',speed:30});
+  draft.tasks[10].push('bridge','registry');
+  saveProgress(attempt,{draft,action:{step:10}});
+  assert.deepEqual(attempt.draft.objectAssets,draft.objectAssets);
+  saveProgress(attempt,{resetStep:10});
+  assert.equal(attempt.draft.objectAssets,undefined);
+  assert.equal(attempt.draft.answers.length,9);
+});
 const digest = value => createHash('md5').update(value, 'utf8').digest('hex').toUpperCase();
 
 test('encodes the query and signs the original ticket and tokens', async () => {
@@ -63,7 +102,7 @@ test('a returning student starts the current curriculum once and keeps the previ
 test('builds a full result with task evidence, actual operations and exactly 100 points', () => {
   const { steps, times } = globalThis.cityExperiment;
   const attempt = createAttempt();
-  assert.equal(steps.length, 21);
+  assert.equal(steps.length, 20);
   assert.throws(() => buildResult(attempt, 'test1', '10000'), new RegExp(steps.length + ' 步'));
   const draft = structuredClone(attempt.draft);
   draft.purposes = ['traffic'];
@@ -452,6 +491,56 @@ test('photo alignment requires three registered control points after the photo m
   assert.equal(attempt.records[6].tasks.length,4);
 });
 
+test('model generation saves finished textures before requiring AI refinement', () => {
+  const attempt = createAttempt();
+  const draft = structuredClone(attempt.draft);
+  const {steps} = globalThis.cityExperiment;
+  const {requirements} = globalThis.cityFieldwork;
+  draft.bounds = globalThis.citySurveyMap.presets.block;
+  draft.purposes = ['traffic'];
+  draft.surveyPoints = fieldPoints;
+  for (const step of steps.slice(0,7)) {
+    draft.answers.push(step.number === 1 ? 'block' : step.options[0][0]);
+    draft.tasks[step.number] = requirements[step.number].map(([id]) => id);
+    saveProgress(attempt, {draft, action:{step:step.number}});
+  }
+  draft.tasks[8] = ['products'];
+  saveProgress(attempt, {draft});
+  assert.deepEqual(attempt.draft.tasks[8], ['products']);
+  draft.answers.push('surface');
+  assert.throws(() => saveProgress(attempt, {draft, action:{step:8}}), /第 8 步/);
+  draft.tasks[8].push('refined');
+  saveProgress(attempt, {draft, action:{step:8}});
+  assert.deepEqual(attempt.records[7].tasks, ['products','refined']);
+});
+
+test('quality review uses the measured checkpoints and requires the completed report', () => {
+  const attempt = createAttempt();
+  const draft = structuredClone(attempt.draft);
+  const {steps,qualityChecks,surveyRows} = globalThis.cityExperiment;
+  const {requirements} = globalThis.cityFieldwork;
+  draft.bounds = globalThis.citySurveyMap.presets.block;
+  draft.purposes = ['traffic'];
+  draft.surveyPoints = fieldPoints;
+  for (const step of steps.slice(0,8)) {
+    draft.answers.push(step.number === 1 ? 'block' : step.options[0][0]);
+    draft.tasks[step.number] = requirements[step.number].map(([id]) => id);
+    saveProgress(attempt, {draft, action:{step:step.number}});
+  }
+  const checks = qualityChecks(draft.answers,fieldPoints,draft.bounds);
+  assert.deepEqual(checks.map(({field})=>field),surveyRows(fieldPoints).filter(point=>point.kind==='check'));
+  assert.ok(checks.every(({plane,height})=>plane>0&&plane<.05&&height>0&&height<.05));
+  draft.tasks[9] = ['check2'];
+  saveProgress(attempt, {draft});
+  assert.deepEqual(attempt.draft.tasks[9], ['check2']);
+  draft.tasks[9].push('check1','check3');
+  draft.answers.push('plane');
+  assert.throws(() => saveProgress(attempt, {draft, action:{step:9}}), /第 9 步/);
+  draft.tasks[9].push('residuals');
+  saveProgress(attempt, {draft, action:{step:9}});
+  assert.deepEqual(attempt.records[8].tasks, ['check1','check2','check3','residuals']);
+});
+
 test('resetting any accessible step removes its suffix and preserves earlier records and data', () => {
   const { steps, modules, normalizeFlightSettings } = globalThis.cityExperiment;
   const draft = {
@@ -501,4 +590,41 @@ test('step reset validates its boundary before mutating the attempt', () => {
     assert.throws(() => saveProgress(attempt, { resetStep }), /尚未开放/);
     assert.deepEqual(attempt, original);
   }
+});
+
+test('removing assembly migrates legacy progress and pending operations exactly once', () => {
+  const { steps, migrateProgress, migrateProgressEntry } = globalThis.cityExperiment;
+  const answers = steps.map(step => step.options[0][0]);
+  const legacyAnswers = [...answers.slice(0,10), 'operations', ...answers.slice(10)];
+  const old = {
+    answers: legacyAnswers,
+    choices: Object.fromEntries(legacyAnswers.map((value,index)=>[index+1,value])),
+    tasks: Object.fromEntries(legacyAnswers.map((_,index)=>[index+1,['old-'+(index+1)]])),
+    active: {'city-twin':11,'data-fusion':17,'situation-awareness':21},
+    bounds: globalThis.citySurveyMap.presets.river,
+  };
+  const migrated = migrateProgress(old);
+  assert.deepEqual(migrated.answers, answers);
+  assert.equal(migrated.choices[11], legacyAnswers[11]);
+  assert.deepEqual(migrated.tasks[11], ['old-12']);
+  assert.equal(migrated.tasks[21], undefined);
+  assert.equal(migrated.active['data-fusion'],16);
+  assert.equal(migrated.active['situation-awareness'],20);
+  assert.deepEqual(migrateProgress(migrated), migrated);
+  assert.equal(old.answers.length,21);
+  for (let completed=0; completed<=21; completed++) {
+    const partial = migrateProgress({...old,answers:legacyAnswers.slice(0,completed)});
+    assert.deepEqual(partial.answers, answers.slice(0,completed>10?completed-1:completed));
+  }
+  const entry=migrateProgressEntry({draft:old,action:{step:12,startedAt:123},resetStep:20});
+  assert.equal(entry.action.step,11);
+  assert.equal(entry.resetStep,19);
+  assert.equal(entry.action.startedAt,123);
+  assert.deepEqual(migrateProgressEntry(entry),entry);
+  assert.equal(migrateProgressEntry({draft:old,action:{step:11}}).action,undefined);
+  const attempt={...createAttempt(),draft:old,records:legacyAnswers.map((_,index)=>({source:index+1}))};
+  assert.equal(currentAttempt([attempt]),attempt);
+  assert.deepEqual(attempt.draft.answers,answers);
+  assert.deepEqual(attempt.records[10],{source:12});
+  assert.equal(attempt.records.length,20);
 });

@@ -9,10 +9,9 @@ globalThis.surveyWork = (() => {
     5: [['capture', '完成航带采集']],
     6: [['bank', '核验滨河步道'], ['corner', '核验建筑转角'], ['glare', '核验桥台护岸']],
     7: [['stitched', '自动拼接照片'], ['gcp1', '关联控制点1'], ['gcp2', '关联控制点2'], ['gcp3', '关联控制点3']],
-    8: [['products', '构建三角网']],
-    9: [['residuals', '核算检查点误差']],
-    10: [['registry', '登记对象类别']],
-    11: [['assembly', '装配并发布场景']],
+    8: [['products', '完成三角网与纹理映射'], ['refined', '完成 AI 修模']],
+    9: [['check1', '量测检查点1'], ['check2', '量测检查点2'], ['check3', '量测检查点3'], ['residuals', '生成质检报告']],
+    10: [['segmented', '完成模型单体化'], ['building', '挂接楼栋属性'], ['bridge', '挂接桥梁属性'], ['registry', '完成城市对象建档']],
   };
 
   function element(tag, parent, label, className) {
@@ -30,27 +29,6 @@ globalThis.surveyWork = (() => {
     return button;
   }
 
-
-  function num(parent, label, value) {
-    const wrap = element('label', parent, label + ' ');
-    const el = element('input', wrap);
-    el.type = 'number';
-    el.step = 'any';
-    el.value = value;
-    return el;
-  }
-
-  function table(parent, headers, rows) {
-    const grid = element('table', parent);
-    const head = element('tr', element('thead', grid));
-    headers.forEach(label => element('th', head, label).scope = 'col');
-    const body = element('tbody', grid);
-    rows.forEach(row => {
-      const line = element('tr', body);
-      row.forEach(cell => element('td', line, cell));
-    });
-    return grid;
-  }
 
   function plan(parent, label) {
     const node = element('div', parent, '', 'sw-plan');
@@ -172,57 +150,6 @@ globalThis.surveyWork = (() => {
     }
   }
 
-  function products(ui) {
-    ui.hint('以第 7 步的已定位点云为起点，构建三角网后查看所选成果。');
-    const map=citySurveyMap;
-    const bounds=ui.visual.bounds||map.presets[ui.visual.answers[0]]||map.extent;
-    let diagram;
-    action(ui.main,'构建三角网',()=>{
-      diagram ??= plan(ui.main,'测区三角网示意');
-      const {ctx}=diagram;
-      const nodes=Array.from({length:11},(_,row)=>Array.from({length:19},(_,column)=>{
-        const x=bounds.minX+(bounds.maxX-bounds.minX)*column/18;
-        const z=bounds.minZ+(bounds.maxZ-bounds.minZ)*row/10;
-        const {elevation}=map.surveySurface(x,z);
-        return [150+column*20-row*8,113+row*12+column*2-elevation*3.5];
-      }));
-      ctx.fillStyle='#233b37';
-      ctx.fillRect(0,0,640,300);
-      ctx.fillStyle='#bbe4bb';
-      ctx.strokeStyle='#7baf97';
-      ctx.beginPath();
-      nodes.forEach((row,y)=>row.forEach(([x,v],i)=>{
-        if(i && y){
-          ctx.moveTo(...row[i-1]);
-          ctx.lineTo(x,v);
-          ctx.lineTo(...nodes[y-1][i]);
-          ctx.lineTo(...nodes[y-1][i-1]);
-          ctx.lineTo(...row[i-1]);
-          ctx.lineTo(...nodes[y-1][i]);
-        }
-        ctx.fillRect(x-1,v-1,3,3);
-      }));
-      ctx.stroke();
-      ui.finish('三角网已构建，可查看所选成果并应用。');
-    });
-  }
-
-  function residuals(ui) {
-    const plane=ui.chosen==='plane';
-    const {points,names,plane:planeRms,height:heightRms}=ui.visual.accuracy;
-    ui.hint('检查点独立于解算。平面 RMSE = √[Σ(ΔE² + ΔN²) / n]，高程 RMSE = √[ΣΔH² / n]。请算出所选指标并判断是否通过。');
-    table(ui.main,['检查点','ΔE（m）','ΔN（m）','ΔH（m）'],points.map((row,i)=>[names[i],...row.map(v=>v.toFixed(2))]));
-    const field=num(ui.main,(plane?'平面':'高程')+' RMSE（m，保留两位小数）','');
-    const limit=plane?.30:.20;
-    const status=appendChoice(ui.main,'限差 '+limit.toFixed(2)+' m',[['yes','通过'],['no','超限']]);
-    action(ui.main,'提交误差核算',()=>{
-      const rms=plane?planeRms:heightRms;
-      if(!Number.isFinite(field.valueAsNumber)||Math.abs(field.valueAsNumber-rms)>0.0051) return ui.say('计算值有误。先对各检查点分别求误差平方，再取均值并开平方。');
-      if(status.value!==(rms<=limit?'yes':'no')) return ui.say('请比较误差与限差重新判断。');
-      ui.finish('RMSE '+rms.toFixed(2)+' m，已记录'+(rms<=limit?'通过':'超限')+'。');
-    });
-  }
-
   function registry(ui) {
     const water=ui.chosen==='water';
     const fixtures=water ? [
@@ -244,41 +171,7 @@ globalThis.surveyWork = (() => {
     });
   }
 
-  function assembly(ui) {
-    ui.hint('从底到顶装配图层。先装底图，再装纹理网格，最后挂接对象索引，检查各层后发布。');
-    const {ctx}=plan(ui.main,'已装配图层');
-    const layers=[];
-    function draw(){
-      ctx.fillStyle='#edf2ed';ctx.fillRect(0,0,640,300);
-      if(layers.length>0) terrain(ctx);
-      if(layers.length>1){
-        ctx.fillStyle='#81988a';ctx.strokeStyle='#718778';
-        for(const [x,y] of [[76,29],[170,172],[322,43],[385,188]]){
-          ctx.fillRect(x,y,49,36);ctx.strokeRect(x+5,y-7,49,36);
-        }
-      }
-      if(layers.length>2){
-        ctx.font='bold 18px sans-serif';ctx.fillStyle='#22513d';
-        ctx.fillText('R-A',300,99);ctx.fillText('B-01',173,162);ctx.fillText('RV-01',532,211);
-      }
-    }
-    draw();
-    const names=['正射底图','纹理网格','对象索引'];
-    const chosen=appendChoice(ui.main,'待装配资源',[['2',names[2]],['0',names[0]],['1',names[1]]]);
-    action(ui.main,'添加到场景',()=>{
-      if (!chosen.value) return ui.say('请先选择待装配资源。');
-      const i=Number(chosen.value);
-      if(layers.includes(i)) return ui.say('该层已加入。');
-      if(i!==layers.length) return ui.say('需要先装配'+names[layers.length]+'。');
-      layers.push(i);draw();ui.signal?.({kind:'layer',label:'装配'+names[i],progress:layers.length/3});ui.say('当前图层顺序 '+layers.map(index=>names[index]).join(' → '));
-    });
-    action(ui.main,'发布本地场景 v1',()=>{
-      if(layers.length!==3) return ui.say('需先装配全部三层。');
-      ui.finish('本地场景 v1 已装配。默认打开'+(ui.chosen==='survey'?'测绘核查':'运行监测')+'视图。');
-    });
-  }
-
-  const exercises=[extent,null,null,null,flight,null,null,products,residuals,registry,assembly];
+  const exercises=[extent,null,null,null,flight,null,null,null,null,registry];
   function open(number,kit) {
     const [id,label]=requirements[number][0];
     const main=element('section',kit.body,'','sw-work');

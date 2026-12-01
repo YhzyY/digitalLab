@@ -2,6 +2,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 
 require('../scope.js');
+require('../registry-data.js');
 require('../experiment.js');
 require('../survey-work.js');
 require('../monitoring-work.js');
@@ -80,7 +81,7 @@ function createAttempt() {
     curriculumVersion,
     originId: 'sim_' + randomUUID().replaceAll('-', ''),
     createdAt: Date.now(),
-    draft: { answers: [], choices: {}, active: {}, minute: 0, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [] },
+    draft: { stepVersion: 2, answers: [], choices: {}, active: {}, minute: 0, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [] },
     records: [],
     submission: null,
     report: null,
@@ -89,7 +90,12 @@ function createAttempt() {
 
 function currentAttempt(attempts) {
   if (attempts.at(-1)?.curriculumVersion !== curriculumVersion) attempts.push(createAttempt());
-  return attempts.at(-1);
+  const attempt = attempts.at(-1);
+  if (attempt.draft.stepVersion !== 2) {
+    attempt.draft = globalThis.cityExperiment.migrateProgress(attempt.draft);
+    attempt.records = [...attempt.records.slice(0,10), ...attempt.records.slice(11)];
+  }
+  return attempt;
 }
 
 function checkedBounds(value) {
@@ -99,7 +105,8 @@ function checkedBounds(value) {
   return { minX, maxX, minZ, maxZ };
 }
 
-function saveProgress(attempt, { draft, action, resetStep } = {}, now = Date.now()) {
+function saveProgress(attempt, entry = {}, now = Date.now()) {
+  const { draft, action, resetStep } = globalThis.cityExperiment.migrateProgressEntry(entry);
   if (attempt.submission) throw new LabError('提交已登记，实验记录已冻结。', 409);
   if (resetStep !== undefined) {
     let next;
@@ -190,7 +197,8 @@ function saveProgress(attempt, { draft, action, resetStep } = {}, now = Date.now
   } else if (previous.length !== answers.length || answers.some((answer, index) => answer !== previous[index])) {
     throw new LabError('步骤变更需要对应的操作记录。');
   }
-  attempt.draft = { answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
+  attempt.draft = { stepVersion: 2, answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
+    ...(lastAccessible >= 10 ? {objectAssets:globalThis.cityRegistry.normalize(draft.objectAssets ?? attempt.draft.objectAssets,bounds)} : {}),
     ...(lastAccessible >= 5 ? {flightSettings:flightDraft} : {}),
     ...(answers[4] ? {appliedFlightSettings:action?.step === 5 ? flightDraft : appliedBefore} : {}),
   };
@@ -216,6 +224,7 @@ function buildResult(attempt, username, appid, title = '孪生城市多源数据
       ext_data: { choice: options.find(([id]) => id === answer)[1], window: times[minute],
         tasks, evidence, ...(number === 4 && answer === 'field' ? { surveyMeasurements: surveyRows(draft.surveyPoints ?? []) } : {}),
         ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
+        ...(number === 10 ? {objectAssets:draft.objectAssets||[]} : {}),
         ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
     };
   });

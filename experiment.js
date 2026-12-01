@@ -7,9 +7,9 @@ globalThis.cityExperiment = (() => {
     ['facilities', '城市空间与设施管理'],
   ];
   const modules = [
-    { id: 'city-twin', name: '数字孪生城市搭建环节', icon: '城', start: 1, end: 11, description: '从调查范围和测量控制开始，采集影像、核验模型，交付可查询的滨水街区。' },
-    { id: 'data-fusion', name: '多源数据融合环节', icon: '融', start: 12, end: 17, description: '在现场定位设备，接入车流、视频和水位样本，逐分钟核对融合值及其来源。' },
-    { id: 'situation-awareness', name: '智能态势感知数据处理环节', icon: '势', start: 18, end: 21, description: '让观测驱动道路和河面，回放漫岸与低处积水，依据现场样本验收或更新场景。' },
+    { id: 'city-twin', name: '数字孪生城市搭建环节', icon: '城', start: 1, end: 10, description: '从调查范围和测量控制开始，采集影像、核验模型，交付可查询的滨水街区。' },
+    { id: 'data-fusion', name: '多源数据融合环节', icon: '融', start: 11, end: 16, description: '在现场定位设备，接入车流、视频和水位样本，逐分钟核对融合值及其来源。' },
+    { id: 'situation-awareness', name: '智能态势感知数据处理环节', icon: '势', start: 17, end: 20, description: '让观测驱动道路和河面，回放漫岸与低处积水，依据现场样本验收或更新场景。' },
   ];
   const materials = [
     ['cad', 'CAD 总平面图'],
@@ -136,9 +136,8 @@ globalThis.cityExperiment = (() => {
     ['检查覆盖情况并补采', '检查航片缺口', '检查测区内的待核查区域，判断航片问题，选择补拍方式，再根据局部影像验收。', [['all', '核查并补采测区内的区域'], ['bank', '加拍岸脚和护岸衔接处'], ['corner', '绕拍楼角和立面遮挡区']]],
     ['对齐照片并生成点云', '照片拼接与控制点定位', '观察多角度照片如何形成立体点云，再用外业控制点将点云定位到测区。', [['anchored', '自动拼接并关联三个外业控制点'], ['control', '匹配特征并引入控制点'], ['position', '匹配特征并仅用机载初值定位']]],
     ['生成三维和地图成果', '选择核对成果', '在点云骨架的基础上，构建三角网（把点连成面），再把照片的颜色“贴”上去（纹理映射），生成三维模型。', [['surface', '查看纹理网格和建筑立面'], ['ortho', '查看正射地图和岸线轮廓']]],
-    ['检查模型精度', '选择验算指标', '把生成的三维模型拿来，用第4步测的“检查点”去量一下它的平面和高程误差。', [['plane', '检查平面误差 · 限差 0.30 m'], ['height', '检查高程误差 · 限差 0.20 m']]],
-    ['城市对象建档', '检查对象属性', '为道路、建筑、河段和低洼区建立稳定编号，选择一组对象核对几何和业务属性。', [['transport', '核对道路与建筑档案'], ['water', '核对河段与低洼区档案']]],
-    ['装配场景并发布', '选择发布视图', '装配模型、底图和对象索引，生成可回看的本地教学场景版本，同时保留精度核验记录。', [['survey', '发布测绘核查视图'], ['operations', '发布运行监测视图']]],
+    ['检查模型精度', '量测检查点', '点选三维模型中第 4 步布设的三个检查点，比较模型坐标与实测坐标，再生成质检报告。', [['plane', '核验平面与高程精度'], ['height', '检查高程误差 · 限差 0.20 m']]],
+    ['城市对象建档', '单体化与属性挂接', '将三维模型划分为独立对象，再为一栋楼和一座桥填写数字身份证，让物理空间成为带有身份信息的数字资产。', [['transport', '单体化并建立楼栋与桥梁档案'], ['water', '核对河段与低洼区档案']]],
     ['盘点和测量设备', '选择设备定位方式', '到交通检测器、摄像机和河边水尺所在位置，核对编号、朝向和安装点，记录定位依据。', [['map', '以底图量取安装点'], ['field', '采用现场复测点位']]],
     ['关联设备与观测对象', '选择道路观测断面', '为检测器与摄像机选择同一处道路断面，检查两条设备关联线。水位计沿用河段测点。', [['a', '断面 A · 临江大道'], ['b', '断面 B · 云桥路']]],
     ['接入设备观测数据', '选择接入方式', '打开三台设备的样例记录，检查时间、单位和来源。检测器提供车数与速度，摄像机提供轨迹，水位计提供河面高程。', [['live', '按时间顺序接入模拟观测'], ['archive', '从归档批次读取模拟观测']]],
@@ -164,15 +163,15 @@ globalThis.cityExperiment = (() => {
   const bankCrest = 3.1;
   function evidence(answers, minute) {
     const row = samples[minute];
-    const both = answers[14] === 'both';
+    const both = answers[13] === 'both';
     const rawCount = row.forward + (both ? row.reverse : 0) + row.duplicate;
-    const detectorCount = rawCount - (answers[15] === 'raw' ? 0 : row.duplicate);
+    const detectorCount = rawCount - (answers[14] === 'raw' ? 0 : row.duplicate);
     const videoCount = row.cameraForward + (both ? row.cameraReverse : 0);
     const lowQuality = minute === 1;
-    const useVideo = lowQuality && answers[16] === 'quality';
-    const early = answers[19] === 'early';
+    const useVideo = lowQuality && answers[15] === 'quality';
+    const early = answers[18] === 'early';
     return {
-      ...row, route: answers[12] || 'a', bankCrest, rawCount, detectorCount, videoCount, lowQuality,
+      ...row, route: answers[11] || 'a', bankCrest, rawCount, detectorCount, videoCount, lowQuality,
       trafficCount: useVideo ? videoCount : detectorCount,
       source: useVideo ? 'C-01' : 'D-01',
       trafficStatus: row.speed < (early ? 35 : 30) ? '低速' : '正常',
@@ -181,19 +180,31 @@ globalThis.cityExperiment = (() => {
     };
   }
 
-  // Simulated residuals at two held-out checkpoints. Uncorrected reference
-  // offsets are common to both checkpoints and remain visible after solving.
-  function checkAccuracy(answers,surveyPoints=[]) {
+  const checkpointLimits={plane:.30,height:.20};
+  function qualityChecks(answers,surveyPoints=[],bounds=citySurveyMap.presets[answers[0]]||citySurveyMap.extent) {
     const gain = (answers[3] === 'cluster' ? 3 : 1) * (answers[6] === 'position' ? 4 : 1);
     const raw = answers[2] === 'local';
-    const observed = answers[6]==='anchored' ? surveyRows(surveyPoints).filter(point=>point.kind==='check') : [];
-    const offsets = [[0.08, 0.06, 0.06], [-0.12, 0.09, -0.08], [0.07, -0.10, .05]];
-    const names = observed.length===3 ? observed.map(point=>point.name) : ['Q-01','Q-02'];
-    const points = offsets.slice(0,names.length).map(([x,y,z]) => [
-      x * gain + (raw ? 3 : 0), y * gain + (raw ? 4 : 0), z * gain + (raw ? 0.8 : 0),
-    ]);
+    const observed=surveyRows(surveyPoints).filter(point=>point.kind==='check');
+    // Earlier versions did not store manually placed checkpoints.
+    const references=answers[3]==='field'||observed.length ? observed : surveyRows([[.23,.65],[.54,.27],[.79,.73]].map(([u,v])=>({
+      kind:'check',x:bounds.minX+u*(bounds.maxX-bounds.minX),z:bounds.minZ+v*(bounds.maxZ-bounds.minZ),
+    })));
+    const offsets=[[.018,.011,.035],[-.024,.014,-.027],[.012,-.017,.019]];
+    return references.map((field,i)=>{
+      const [dx,dy,dh]=offsets[i];
+      const delta=[dx*gain+(raw?3:0),dy*gain+(raw?4:0),dh*gain+(raw?.8:0)];
+      const model=Object.fromEntries(['X','Y','H'].map((axis,j)=>[axis,Number((Number(field[axis].toFixed(2))+delta[j]).toFixed(3))]));
+      return {field,model,delta,plane:Math.hypot(delta[0],delta[1]),height:Math.abs(delta[2])};
+    });
+  }
+
+  function checkAccuracy(answers,surveyPoints) {
+    const checks=qualityChecks(answers,surveyPoints);
+    const points=checks.map(({delta})=>delta);
+    const names=checks.map(({field})=>field.name);
     const rms = values => Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
-    return { points, names, plane: rms(points.map(([x,y]) => Math.hypot(x,y))), height: rms(points.map(point => point[2])) };
+    return {points,names,plane:rms(checks.map(row=>row.plane)),height:rms(checks.map(row=>row.height)),
+      passed:checks.length===surveyLimit&&checks.every(row=>row.plane<=checkpointLimits.plane&&row.height<=checkpointLimits.height)};
   }
 
   function result(number, answers, minute = 0, surveyPoints) {
@@ -218,26 +229,20 @@ globalThis.cityExperiment = (() => {
         return entry(choice === 'control' ? '控制点已参与定位' : '已按机载初值定位', '独立检查点平面均方根误差为 ' + accuracy.plane.toFixed(2) + ' m，可在精度检查时对照限差。');
       case 8: return entry(choice === 'surface' ? '已打开三维纹理网格' : '已打开正射底图', '网格和底图共享工程参考系；本次补采集中在' + (answers[5] === 'all' ? '已划定测区内发现覆盖或影像质量问题的位置。' : answers[5] === 'corner' ? '建筑转角。' : '护岸岸脚。'));
       case 9: {
-        const plane = choice === 'plane';
-        const value = plane ? accuracy.plane : accuracy.height;
-        const limit = plane ? 0.30 : 0.20;
-        return entry((plane ? '平面' : '高程') + ' RMSE ' + value.toFixed(2) + ' m', accuracy.points.length + ' 处独立检查点，教学限差 ' + limit.toFixed(2) + ' m。' + (value <= limit ? '本项通过。' : '本项超限，需复核坐标、控制点分布和定位约束。'));
+        const detail='平面 RMSE '+(accuracy.plane*100).toFixed(1)+' cm，高程 RMSE '+(accuracy.height*100).toFixed(1)+' cm。';
+        return entry(accuracy.passed?'质检合格，符合1:500精度规范':'质检需复核',detail);
       }
       case 10: return choice === 'transport' ? entry('已核对道路与建筑档案', '道路断面记录通行方向，建筑记录轮廓与高度，设备可沿对象编号关联。') : entry('已核对河段与低洼区档案', '河段记录岸顶高程 3.10 m，低洼路段单独记录路面积水深度。');
-      case 11: {
-        const passed = answers[8] === 'height' ? accuracy.height <= 0.20 : accuracy.plane <= 0.30;
-        return entry((choice === 'survey' ? '测绘核查视图' : '运行监测视图') + ' · v1', (choice === 'survey' ? '默认查看底图和控制点。' : '默认查看道路和河段对象。') + (passed ? '所验指标通过，核验记录随场景保存。' : '所验指标超限，发布记录标记为待复测。'));
-      }
-      case 12: return entry(choice === 'field' ? '三台设备已按复测点定位' : '三台设备已按底图初定位', (choice === 'field' ? '采用现场安装点复测记录。' : '安装点来自图上量取，精度标记为初测。') + 'D-01 和 C-01 位于道路断面附近，W-01 位于河岸。');
-      case 13: return entry('D-01、C-01 → ' + routeLabel, '已将两路交通观测关联到同一断面；W-01 仍直接观测河段水面。');
-      case 14: return entry(time + (choice === 'live' ? ' · 模拟接入' : ' · 归档批次'), 'D-01 正向原始汇总 ' + (s.forward + s.duplicate) + ' 辆、速度 ' + s.speed + ' km/h；C-01 提供双向轨迹；W-01 河面高程 ' + s.riverLevel.toFixed(2) + ' m。');
-      case 15: return entry(time + ' · ' + s.videoCount + ' 辆过线', '正向 ' + s.cameraForward + ' 辆，反向 ' + s.cameraReverse + ' 辆。本次' + (choice === 'both' ? '合并两个方向。' : '采用正向计数。'));
-      case 16: return entry(time + ' · 检测器 ' + s.detectorCount + ' 辆', '同窗视频 ' + s.videoCount + ' 辆。' + (s.duplicate ? (choice === 'clean' ? '已剔除重复的 8 辆；' : '保留重复的 8 辆；') + '该窗检测器带低质量标记。' : '当前窗口无重复记录；08:01 可检验两种处理的差异。'));
-      case 17: return entry(time + ' · ' + s.trafficCount + ' 辆/分', '采用 ' + s.source + '。' + (s.lowQuality ? (choice === 'quality' ? '检测器质量较低，改用同向视频计数。' : '按固定策略保留低质量检测器读数。') : '检测器质量正常。') + ' W-01 水位独立保留。');
-      case 18: return entry(choice === 'traffic' ? routeLabel + ' · ' + s.trafficCount + ' 辆/分' : '河段 · ' + s.riverLevel.toFixed(2) + ' m', choice === 'traffic' ? '计数来源 ' + s.source + '，D-01 提供平均速度 ' + s.speed + ' km/h。' : 'W-01 提供河面高程；同期低洼路段现场样本为 ' + s.roadDepth + ' cm。');
-      case 19: return entry(choice === 'combined' ? time + ' · 车流与河面' : time + ' · 河岸近景', (choice === 'combined' ? '道路车流 ' + s.trafficCount + ' 辆/分，平均 ' + s.speed + ' km/h。' : '') + '河面 ' + s.riverLevel.toFixed(2) + ' m，' + (s.overflow ? '高于样例岸顶，低洼段同期见水 18 cm。' : '低于样例岸顶，低洼段现场未见积水。'));
-      case 20: return entry(time + ' · ' + s.trafficStatus + ' / ' + s.waterStatus, '按所选阈值，回放中首次低速为 ' + (choice === 'early' ? '08:01' : '08:02') + '，首次积水提示为 08:02。当前车速 ' + s.speed + ' km/h，实测积水 ' + s.roadDepth + ' cm。');
-      case 21: return entry(choice === 'inspect' ? 'v1 · 已登记待办' : 'v2 · 已更新设备台账', '末帧低洼路段回放值与现场样本均为 18 cm。' + (choice === 'inspect' ? '保留 C-01 朝向待补录事项。' : '按现场照片将 C-01 朝向补录为面向正向来车，保留 v1 供复查。'));
+      case 11: return entry(choice === 'field' ? '三台设备已按复测点定位' : '三台设备已按底图初定位', (choice === 'field' ? '采用现场安装点复测记录。' : '安装点来自图上量取，精度标记为初测。') + 'D-01 和 C-01 位于道路断面附近，W-01 位于河岸。');
+      case 12: return entry('D-01、C-01 → ' + routeLabel, '已将两路交通观测关联到同一断面；W-01 仍直接观测河段水面。');
+      case 13: return entry(time + (choice === 'live' ? ' · 模拟接入' : ' · 归档批次'), 'D-01 正向原始汇总 ' + (s.forward + s.duplicate) + ' 辆、速度 ' + s.speed + ' km/h；C-01 提供双向轨迹；W-01 河面高程 ' + s.riverLevel.toFixed(2) + ' m。');
+      case 14: return entry(time + ' · ' + s.videoCount + ' 辆过线', '正向 ' + s.cameraForward + ' 辆，反向 ' + s.cameraReverse + ' 辆。本次' + (choice === 'both' ? '合并两个方向。' : '采用正向计数。'));
+      case 15: return entry(time + ' · 检测器 ' + s.detectorCount + ' 辆', '同窗视频 ' + s.videoCount + ' 辆。' + (s.duplicate ? (choice === 'clean' ? '已剔除重复的 8 辆；' : '保留重复的 8 辆；') + '该窗检测器带低质量标记。' : '当前窗口无重复记录；08:01 可检验两种处理的差异。'));
+      case 16: return entry(time + ' · ' + s.trafficCount + ' 辆/分', '采用 ' + s.source + '。' + (s.lowQuality ? (choice === 'quality' ? '检测器质量较低，改用同向视频计数。' : '按固定策略保留低质量检测器读数。') : '检测器质量正常。') + ' W-01 水位独立保留。');
+      case 17: return entry(choice === 'traffic' ? routeLabel + ' · ' + s.trafficCount + ' 辆/分' : '河段 · ' + s.riverLevel.toFixed(2) + ' m', choice === 'traffic' ? '计数来源 ' + s.source + '，D-01 提供平均速度 ' + s.speed + ' km/h。' : 'W-01 提供河面高程；同期低洼路段现场样本为 ' + s.roadDepth + ' cm。');
+      case 18: return entry(choice === 'combined' ? time + ' · 车流与河面' : time + ' · 河岸近景', (choice === 'combined' ? '道路车流 ' + s.trafficCount + ' 辆/分，平均 ' + s.speed + ' km/h。' : '') + '河面 ' + s.riverLevel.toFixed(2) + ' m，' + (s.overflow ? '高于样例岸顶，低洼段同期见水 18 cm。' : '低于样例岸顶，低洼段现场未见积水。'));
+      case 19: return entry(time + ' · ' + s.trafficStatus + ' / ' + s.waterStatus, '按所选阈值，回放中首次低速为 ' + (choice === 'early' ? '08:01' : '08:02') + '，首次积水提示为 08:02。当前车速 ' + s.speed + ' km/h，实测积水 ' + s.roadDepth + ' cm。');
+      case 20: return entry(choice === 'inspect' ? 'v1 · 已登记待办' : 'v2 · 已更新设备台账', '末帧低洼路段回放值与现场样本均为 18 cm。' + (choice === 'inspect' ? '保留 C-01 朝向待补录事项。' : '按现场照片将 C-01 朝向补录为面向正向来车，保留 v1 供复查。'));
       default: return entry('等待操作', '');
     }
   }
@@ -249,6 +254,30 @@ globalThis.cityExperiment = (() => {
   function previewVisual(applied, candidate, minute = 0, surveyPoints) {
     const changedIndex = candidate.findIndex((answer, index) => applied[index] !== answer);
     return { ...visual(candidate, minute, surveyPoints), draft: true, draftStep: changedIndex === -1 ? candidate.length : changedIndex + 1 };
+  }
+
+  function migrateProgress(draft) {
+    if (!draft || !Array.isArray(draft.answers) || draft.stepVersion === 2) return draft;
+    const renumber = values => Object.fromEntries(Object.entries(values || {})
+      .filter(([number]) => Number(number) !== 11)
+      .map(([number, value]) => [Number(number) > 11 ? Number(number)-1 : number, value]));
+    return {
+      ...draft, stepVersion: 2,
+      answers: [...(draft.answers || []).slice(0,10), ...(draft.answers || []).slice(11)],
+      choices: renumber(draft.choices), tasks: renumber(draft.tasks),
+      active: Object.fromEntries(Object.entries(draft.active || {})
+        .map(([module, number]) => [module, number > 11 ? number-1 : number])),
+    };
+  }
+
+  function migrateProgressEntry(entry) {
+    if (!Array.isArray(entry?.draft?.answers) || entry.draft.stepVersion === 2) return entry;
+    return {
+      ...entry, draft: migrateProgress(entry.draft),
+      action: entry.action?.step === 11 ? undefined : entry.action ?
+        {...entry.action, step: entry.action.step > 11 ? entry.action.step-1 : entry.action.step} : undefined,
+      ...(entry.resetStep > 11 ? {resetStep:entry.resetStep-1} : {}),
+    };
   }
 
   function resetStepProgress(draft, number) {
@@ -274,13 +303,14 @@ globalThis.cityExperiment = (() => {
       next.purposes = [];
     }
     if (number <= 4) next.surveyPoints = [];
+    if (number <= 10) delete next.objectAssets;
     if (number <= 5) {
       delete next.flightSettings;
       delete next.appliedFlightSettings;
     }
-    if (number <= 14) next.minute = 0;
+    if (number <= 13) next.minute = 0;
     return next;
   }
 
-  return { resetStepProgress, modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, result, visual, previewVisual };
+  return { migrateProgress, migrateProgressEntry, resetStepProgress, modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
 })();

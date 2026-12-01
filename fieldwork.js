@@ -9,9 +9,9 @@ globalThis.cityFieldwork = (() => {
   const ids = Object.keys(devices);
   const requirements = {
     ...surveyWork.requirements,
-    12: ids.map(id => [id, '登记 ' + id]),
-    13: ids.map(id => [id, '关联 ' + id]),
-    14: ids.map(id => [id, '接入 ' + id]),
+    11: ids.map(id => [id, '登记 ' + id]),
+    12: ids.map(id => [id, '关联 ' + id]),
+    13: ids.map(id => [id, '接入 ' + id]),
     ...monitoringWork.requirements,
   };
 
@@ -34,7 +34,7 @@ globalThis.cityFieldwork = (() => {
     // Rounded survey coordinates for the two traffic cross-sections and gauge.
     const points = visual.route === 'b' ? [[-81.55, -10], [-94.6, -24]] : [[-48, 32.6], [-60, 45.65]];
     const [x, z] = id === 'W-01' ? [64.63, 10] : points[id === 'D-01' ? 0 : 1];
-    const preliminary = visual.answers?.[11] === 'map';
+    const preliminary = visual.answers?.[10] === 'map';
     return { x: x + (preliminary ? .85 : 0), z: z + (preliminary ? 1.25 : 0) };
   }
 
@@ -43,11 +43,11 @@ globalThis.cityFieldwork = (() => {
   }
 
   function open(number, kit) {
-    if (number < 12) return surveyWork.open(number, kit);
-    if (number > 14) return monitoringWork.open(number, kit);
+    if (number < 11) return surveyWork.open(number, kit);
+    if (number > 13) return monitoringWork.open(number, kit);
     const body = add(kit.body, 'div');
     body.className = 'device-work';
-    if (number === 13) {
+    if (number === 12) {
       add(body, 'p', '按设备实际观测的物体建立关系。两台交通设备观测同一断面，水位计观测河段。');
       const options = [['a', '临江大道 · 断面 A'], ['b', '云桥路 · 断面 B'], ['water', 'H-01 · 河段水面']];
       for (const id of ids) {
@@ -71,7 +71,7 @@ globalThis.cityFieldwork = (() => {
       }
       return;
     }
-    add(body, 'p', number === 12 ? '点击场景中的设备标签，查看安装记录并登记安装位置。' : '点击场景中的设备标签，核对观测字段，接入本次实验的三路样例记录。');
+    add(body, 'p', number === 11 ? '点击场景中的设备标签，查看安装记录并登记安装位置。' : '点击场景中的设备标签，核对观测字段，接入本次实验的三路样例记录。');
     const group = add(body, 'div');
     group.className = 'device-picks';
     for (const id of ids) button(group, id + ' ' + devices[id].name, () => kit.inspect(id));
@@ -84,7 +84,7 @@ globalThis.cityFieldwork = (() => {
     body.className = 'device-work';
     add(body, 'strong', id + ' · ' + device.name);
     signal(kit, id, '定位 ' + id + ' · ' + device.site, 0.25);
-    if (id === 'C-01' && number >= 14) {
+    if (id === 'C-01' && number >= 13) {
       const canvas = add(body, 'canvas');
       canvas.width = 640;
       canvas.height = 360;
@@ -98,7 +98,7 @@ globalThis.cityFieldwork = (() => {
     }
     const observed = kit.visual;
     const observationTime = cityExperiment.times[observed.minute];
-    if (number === 12) {
+    if (number === 11) {
       const point = installationPoint(observed, id);
       add(body, 'p', device.site + ' · ' + device.height + ' · ' + (kit.chosen === 'field' ? '现场复测' : '底图初测'));
       add(body, 'small', '局部坐标 · 东 ' + point.x.toFixed(1) + ' m，北 ' + (-point.z).toFixed(1) + ' m');
@@ -109,8 +109,8 @@ globalThis.cityFieldwork = (() => {
       add(body, 'p', observationTime + ' · ' + value);
       add(body, 'small', device.field + '　' + device.metric + '（' + device.unit + '）');
     }
-    if ((number !== 12 && number !== 14) || kit.locked) return;
-    const isInventory = number === 12;
+    if ((number !== 11 && number !== 13) || kit.locked) return;
+    const isInventory = number === 11;
     const select = appendChoice(body, isInventory ? '安装位置' : '映射观测字段', ids.map(key => [key, isInventory ? devices[key].site : devices[key].field + ' · ' + devices[key].unit]));
     const status = add(body, 'small', kit.completed.has(id) ? '已登记' : '');
     status.setAttribute('role', 'status');

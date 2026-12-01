@@ -5,7 +5,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   const T = THREE;
   const { roadsX, roadsZ, leftBank, rightBank, bankProfile, parcels, lake: parkLake, shoreShape } = citySurveyMap;
   const groups = {}, batches = new Map(), dummy = new T.Object3D();
-  const positions = [], pointColors = [], footprints = [];
+  const positions = [], pointColors = [], footprints = [], surveyTrees = [];
   const cube = new T.BoxGeometry(1, 1, 1);
   const foliage = new T.IcosahedronGeometry(1, 0);
   const crown = new T.IcosahedronGeometry(1, 1);
@@ -40,7 +40,9 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     dummy.rotation.set(rx, ry, rz, 'YXZ');
     dummy.scale.set(w, h, d);
     dummy.updateMatrix();
-    batches.get(key).parts.push([dummy.matrix.clone(), tint]);
+    const matrix=dummy.matrix.clone();
+    batches.get(key).parts.push([matrix, tint]);
+    return matrix;
   }
   const box = (id, tint, x, y, z, w, h, d, ry = 0) => part(id, cube, tint, x, y, z, w, h, d, ry);
   function strip(id, rows, tint) {
@@ -80,12 +82,17 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   function tree(x, z, s = 1, flower = false) {
     const y = .56;
     const trunk = 3.1 * s;
-    part('landscape', round, '#947457', x, y + trunk / 2, z, .32 * s, trunk, .32 * s);
+    const parts=[];
+    function place(geometry,tint,...transform) {
+      parts.push({geometry,tint,matrix:part('landscape',geometry,tint,...transform)});
+    }
+    place(round, '#947457', x, y + trunk / 2, z, .32 * s, trunk, .32 * s);
     const palette = flower ? ['#ed95ae', '#f9b9cc', '#e0879a'] : ['#6caa46', '#8fbb44', '#5d9c42', '#a6c751', '#83aa45', '#538e49'];
     const tint = palette[Math.floor(random() * palette.length)];
-    part('landscape', crown, tint, x, y + trunk + 1.25 * s, z, 2.12 * s, (2.5 + random()) * s, 2.04 * s, random() * 6);
-    part('landscape', foliage, tint, x + 1.22 * s, y + trunk + .5 * s, z + .27 * s, 1.52 * s, 1.73 * s, 1.6 * s, random() * 6);
-    part('landscape', foliage, palette[(Math.floor(random() * palette.length))], x - .98 * s, y + trunk + .6 * s, z - .64 * s, 1.43 * s, 1.87 * s, 1.48 * s, random() * 6);
+    place(crown, tint, x, y + trunk + 1.25 * s, z, 2.12 * s, (2.5 + random()) * s, 2.04 * s, random() * 6);
+    place(foliage, tint, x + 1.22 * s, y + trunk + .5 * s, z + .27 * s, 1.52 * s, 1.73 * s, 1.6 * s, random() * 6);
+    place(foliage, palette[(Math.floor(random() * palette.length))], x - .98 * s, y + trunk + .6 * s, z - .64 * s, 1.43 * s, 1.87 * s, 1.48 * s, random() * 6);
+    surveyTrees.push({x,z,parts});
   }
   const road = '#778592', walk = '#e9ded0', marking = '#fcfbeb', grass = '#9ec870';
   const crest = z => bankProfile(z)[4][1];
@@ -128,9 +135,8 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       for (let x = 1; x <= 71; x += 2.8)
         box('roads', '#f5eee4', x, bridgeY(x) + .58, z + side * 6.45, .22, 1.08, .24);
     }
-    for (const x of [26, 42, 56])
-      for (const dz of [-4.3, 4.3])
-        part('roads', round, '#c2c5b8', x, .02, z + dz, .85, 5.1, .85);
+    for (const {x,y,z:pierZ,height,radius} of citySurveyMap.bridgePiers(z))
+      part('roads', round, '#c2c5b8', x, y, pierZ, radius, height, radius);
   }
   for (const x of roadsX) {
     box('roads', walk, x, .12, 0, 15, .20, 240);
@@ -510,7 +516,6 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   const hub = [-6, 10, 35];
   const packets = Array.from({ length: 12 }, (_, i) => mesh(layer('streams'), foliage, ['#38bda3', '#f1b55f', '#64c2e3'][i % 3], 0, 0, 0, .77, .77, .77));
   const fusion = mesh(layer('fusion'), crown, '#64c4aa', ...hub, 2, 2, 2);
-  outline('assembled', -5.5, 0, 339, 240, .48, '#a0c2ac', .47);
   for (const [x, z] of [[-11, 44], [70, 44], [70, -34], [-90, -32]]) {
     box('accessible', '#f1deae', x, .39, z, 2.3, .12, 3.3);
   }
@@ -717,7 +722,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   const project = (point, text, id, step) => ({ point, text, id, step });
   let elapsed = 0, active = {}, markers = [], record = {}, key = '', currentRoute = 'a';
   function configure(v, preview) {
-    const stage = preview ? 21 : v.stage || 0, a = v.answers || [], r = routes[v.route || 'a'], route = v.route || 'a';
+    const stage = preview ? 20 : v.stage || 0, a = v.answers || [], r = routes[v.route || 'a'], route = v.route || 'a';
     if (v.aligning) {
       Object.values(groups).forEach(group=>{ group.visible=false; });
       active={};
@@ -754,7 +759,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       groups.axes.scale.set(sx, 1, sz);
       groups.axes.position.set(ox + (a[2] === 'local' ? 3 : 0), a[2] === 'local' ? .8 : 0, oz - (a[2] === 'local' ? 4 : 0));
     }
-    if (!v.cadBasemap && ((stage >= 4 && stage <= 7) || (stage === 11 && a[10] === 'survey'))) {
+    if (!v.cadBasemap && (stage >= 4 && stage <= 7)) {
       if (a[3] !== 'field') {
         on('stations', 4);
         const factor = a[3] === 'cluster' ? .38 : 1;
@@ -794,79 +799,73 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       if (a[9] === 'water')
         mark([40, 2, -30], 'H-01 · 河段', null, 10);
     }
-    if (stage >= 11) {
-      on('accessible', 11);
-      if (stage === 11) {
-        on('assembled', 11);
-        mark([-8, 1, 39], a[10] === 'survey' ? '测绘核查 · v1' : '运行监测 · v1', null, 11);
-      }
-    }
+    if (stage >= 10) on('accessible', 10);
     deviceCoords['D-01'] = r.d;
     deviceCoords['C-01'] = r.c;
     for (const [id, p] of Object.entries(deviceCoords)) {
       const g = groups[id];
       g.position.fromArray(p);
-      if (a[11] === 'map') {
+      if (a[10] === 'map') {
         g.position.x += .85;
         g.position.z += 1.25;
       }
       if (id === 'C-01')
         g.rotation.y = route === 'b' ? -2.88 : -1.36;
-      if (stage >= 12 && !preview) {
-        on(id, stage === 13 && id !== 'W-01' ? 13 : 12);
+      if (stage >= 11 && !preview) {
+        on(id, stage === 12 && id !== 'W-01' ? 12 : 11);
         const pos = g.position.toArray();
         pos[1] += id === 'C-01' ? 7.65 : 4.8;
-        mark(pos, id, id, 12);
+        mark(pos, id, id, 11);
       }
     }
-    if (!preview && stage >= 13 && stage <= 18)
-      on('assoc-' + route, 13);
-    if (!preview && stage >= 14 && stage <= 17)
-      on('streams', 14);
-    if (!preview && stage >= 15 && stage <= 17) {
-      on('line-' + route, 15);
-      if (a[14] === 'both')
-        on('line-extra-' + route, 15);
-      if (stage === 15)
-        mark(r.p, '过线 ' + (v.videoCount ?? 0) + ' 辆', null, 15);
+    if (!preview && stage >= 12 && stage <= 17)
+      on('assoc-' + route, 12);
+    if (!preview && stage >= 13 && stage <= 16)
+      on('streams', 13);
+    if (!preview && stage >= 14 && stage <= 16) {
+      on('line-' + route, 14);
+      if (a[13] === 'both')
+        on('line-extra-' + route, 14);
+      if (stage === 14)
+        mark(r.p, '过线 ' + (v.videoCount ?? 0) + ' 辆', null, 14);
     }
-    if (stage === 16) {
-      on('aligned', 16);
+    if (stage === 15) {
+      on('aligned', 15);
       [v.detectorCount, v.videoCount].forEach((value, i) => {
         const h = (value || 1) * .26;
         bars[i].scale.y = h;
         bars[i].position.set(r.p[0] + 3 * i, h / 2 + .5, r.p[2] + 5);
       });
-      mark([r.p[0], 13, r.p[2]], '同窗 ' + v.detectorCount + ' / ' + v.videoCount + ' 辆', null, 16);
+      mark([r.p[0], 13, r.p[2]], '同窗 ' + v.detectorCount + ' / ' + v.videoCount + ' 辆', null, 15);
+    }
+    if (stage === 16) {
+      on('fusion', 16);
+      mark(hub, '融合 ' + v.trafficCount + ' 辆/分', null, 16);
     }
     if (stage === 17) {
-      on('fusion', 17);
-      mark(hub, '融合 ' + v.trafficCount + ' 辆/分', null, 17);
-    }
-    if (stage === 18) {
-      on('state', 18);
-      const water = a[17] === 'water', p = water ? [68, 1, 3] : r.p;
+      on('state', 17);
+      const water = a[16] === 'water', p = water ? [68, 1, 3] : r.p;
       states.position.fromArray(p);
-      mark([p[0], 5, p[2]], water ? '水位 ' + v.riverLevel + ' m' : v.trafficCount + ' 辆/分', null, 18);
+      mark([p[0], 5, p[2]], water ? '水位 ' + v.riverLevel + ' m' : v.trafficCount + ' 辆/分', null, 17);
     }
-    if (preview || (stage >= 19 && a[18] !== 'water'))
-      on('traffic', 19);
+    if (preview || (stage >= 18 && a[17] !== 'water'))
+      on('traffic', 18);
+    if (stage >= 18 && !preview) {
+      if (v.draftStep === 18)
+        active.river = 18;
+      mark([52, 1, -21], v.riverLevel.toFixed(2) + ' m · 河面', null, 18);
+    }
     if (stage >= 19 && !preview) {
-      if (v.draftStep === 19)
-        active.river = 19;
-      mark([52, 1, -21], v.riverLevel.toFixed(2) + ' m · 河面', null, 19);
-    }
-    if (stage >= 20 && !preview) {
-      on('status', 20);
+      on('status', 19);
       status.userData.standardMaterial?.color.set(v.roadDepth ? '#f1a05c' : '#72bc9a');
-      mark([72, .7, 3], v.waterStatus + ' · ' + v.roadDepth + ' cm', null, 20);
+      mark([72, .7, 3], v.waterStatus + ' · ' + v.roadDepth + ' cm', null, 19);
     }
-    if (stage === 21 && !preview) {
-      on('receipt', 21);
+    if (stage === 20 && !preview) {
+      on('receipt', 20);
       receipt.position.fromArray(r.c);
       receipt.position.x += 2.1;
       receipt.position.y += 2.4;
-      mark([r.c[0] + 2, 10, r.c[2]], a[20] === 'update' ? 'v2 · 朝向已更新' : 'v1 · 待复核', null, 21);
+      mark([r.c[0] + 2, 10, r.c[2]], a[19] === 'update' ? 'v2 · 朝向已更新' : 'v1 · 待复核', null, 20);
     }
     for (const [id, g] of Object.entries(groups)) {
       g.visible = id in active;
@@ -875,6 +874,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     record = { stage, flat, markers, visible: Object.keys(active), deviceCoords };
   }
   return {
+    surveyTrees,
     update(v, dt, preview, monitorOpen = false) {
       const sig = JSON.stringify([preview, v.stage, v.answers, v.minute, v.draft, v.draftStep, v.bounds, v.cadBasemap, v.flightSettings, v.aligning]);
       if (sig !== key) {
@@ -893,13 +893,13 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       }
       if (active.streams)
         packets.forEach((p, i) => {
-          const source = deviceCoords[Object.keys(deviceCoords)[i % 3]], t = (elapsed * (a[13] === 'archive' ? .18 : .45) + Math.floor(i / 3) * .25) % 1;
+          const source = deviceCoords[Object.keys(deviceCoords)[i % 3]], t = (elapsed * (a[12] === 'archive' ? .18 : .45) + Math.floor(i / 3) * .25) % 1;
           p.position.fromArray(source).lerp(new T.Vector3(...hub), t);
           p.position.y += 2 + Math.sin(t * Math.PI) * 7;
         });
       if (active.fusion)
         fusion.rotation.y = elapsed;
-      const level = (!preview && s >= 19) ? (v.riverLevel ?? 2.1) : 2.1, depth = (!preview && s >= 19) ? (v.roadDepth || 0) : 0;
+      const level = (!preview && s >= 18) ? (v.riverLevel ?? 2.1) : 2.1, depth = (!preview && s >= 18) ? (v.roadDepth || 0) : 0;
       const waterHeight = active.river ? waterLevel(level, depth, elapsed) : 0;
       const count = (active.traffic || monitorOpen) ? Math.min(maxCars, preview ? 48 : Math.max(0, Math.round(v.trafficCount ?? 24))) : 0;
       const first = count ? drive(count, preview ? 34 : (v.speed ?? 34), dt) : '';

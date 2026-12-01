@@ -3,7 +3,7 @@
 const { modules, steps, times, result, visual, previewVisual, importedMaterials } = globalThis.cityExperiment;
 const root = document.querySelector('#app');
 let storageKey;
-let session = { answers: [], choices: {}, active: {}, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [], minute: 0 };
+let session = { stepVersion: 2, answers: [], choices: {}, active: {}, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [], minute: 0 };
 let saved = true;
 let city;
 let remote;
@@ -111,7 +111,7 @@ async function ilabAction(operation, file) {
 
 function restore() {
   try {
-    const data = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    const data = cityExperiment.migrateProgress(JSON.parse(localStorage.getItem(storageKey) || 'null'));
     if (!data || !Array.isArray(data.answers)) return;
     const answers = [];
     for (const [index, answer] of data.answers.entries()) {
@@ -119,12 +119,13 @@ function restore() {
       answers.push(answer);
     }
     session = {
-      answers,
+      stepVersion: 2, answers,
       purposes: cityExperiment.purposes.filter(([id]) => Array.isArray(data.purposes) && data.purposes.includes(id)).map(([id]) => id),
       tasks: data.tasks || {}, bounds: data.bounds || null, pendingBounds: data.pendingBounds || null,
       choices: data.choices && typeof data.choices === 'object' ? data.choices : {},
       active: data.active && typeof data.active === 'object' ? data.active : {},
       surveyPoints: cityExperiment.surveyPointsInBounds(data.surveyPoints, data.bounds),
+      objectAssets:cityRegistry.normalize(data.objectAssets,data.bounds),
       flightSettings: data.flightSettings, appliedFlightSettings: data.appliedFlightSettings,
       minute: Number.isInteger(data.minute) && data.minute >= 0 && data.minute < times.length ? data.minute : 0,
     };
@@ -191,7 +192,7 @@ function renderHome() {
         ilabMessage = '';
       } catch (error) { alert(error.message); return; }
     }
-    session = { answers: [], choices: {}, active: {}, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [], minute: 0 };
+    session = { stepVersion: 2, answers: [], choices: {}, active: {}, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [], minute: 0 };
     save();
     location.hash = modules[0].id;
   });
@@ -207,7 +208,7 @@ function downloadResults() {
       time, ...result(index + 1, session.answers.slice(0, index + 1), minute, session.surveyPoints),
     })),
   }));
-  const data = JSON.stringify({ dataset: '滨水街区测绘实验', bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, evidence }, null, 2);
+  const data = JSON.stringify({ dataset: '滨水街区测绘实验', bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], evidence }, null, 2);
   const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -216,7 +217,7 @@ function downloadResults() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function renderTraining(module, message = '', cameraView) {
+function renderTraining(module, message = '', cameraView, retainedResult) {
   const progress = session.answers.length;
   const blocked = progress < module.start - 1;
   const active = session.active[module.id];
@@ -232,6 +233,9 @@ function renderTraining(module, message = '', cameraView) {
   const isFlight = number === 5 && !blocked;
   const isCoverage = number === 6 && !blocked;
   const isAlignment = number === 7 && !blocked;
+  const isReconstruction = number === 8 && !blocked;
+  const isQuality = number === 9 && !blocked;
+  const isRegistry = number === 10 && !blocked;
   const surveyBounds = session.bounds || citySurveyMap.presets[session.answers[0]] || citySurveyMap.extent;
   let surveyPoints = cityExperiment.surveyPointsInBounds(session.surveyPoints, surveyBounds);
   const chosen = isSources ? (session.answers[1] || 'base')
@@ -240,6 +244,9 @@ function renderTraining(module, message = '', cameraView) {
     : isFlight ? (session.choices[5] || session.answers[4] || 'grid')
     : isCoverage ? (session.answers[5] || 'all')
     : isAlignment ? (session.answers[6] || 'anchored')
+    : isReconstruction ? (session.answers[7] || 'surface')
+    : isQuality ? (session.answers[8] || 'plane')
+    : isRegistry ? 'transport'
     : session.choices[number] || session.answers[number - 1] || '';
   const done = stage === number;
   const scopePending = number === 1 && Boolean(session.pendingBounds);
@@ -252,7 +259,6 @@ function renderTraining(module, message = '', cameraView) {
     !isCoverage || cityExperiment.coverageCasesForBounds(surveyBounds).includes(id)
   );
   const completed = new Set(isSources ? importedMaterials(session.tasks?.[number], done) : session.tasks?.[number] || []);
-  let showingAlignedInput = number === 8 && !blocked && !done && !completed.has('products');
   const tasksDone = () => required.every(([id]) => completed.has(id)) &&
     (number !== 1 || Boolean(session.purposes?.length));
   let capturingFlight = false;
@@ -265,9 +271,9 @@ function renderTraining(module, message = '', cameraView) {
   const isPhoto = number === 1 && !blocked;
   const locked = Boolean(remote?.submission);
   const delivered = remote?.submission?.status === 'complete';
-  const hasDraft = () => !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !blocked && !locked &&
+  const hasDraft = () => !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry && !blocked && !locked &&
     (!done || isDirty()) && step.options.some(([id]) => id === chosen);
-  const showingDraft = hasDraft() && !showingAlignedInput;
+  const showingDraft = hasDraft();
   root.innerHTML = `<header class="header training"><div class="container topbar">
     <a href="#home">← 返回首页</a><h1>${module.name}</h1>
     <button type="button" class="reset-step" id="reset-step"${locked || blocked ? ' disabled' : ''}>重置本步骤</button>
@@ -282,9 +288,9 @@ function renderTraining(module, message = '', cameraView) {
         <span>${item.title}</span></button></li>`;
     }).join('')}</ol></nav>
     <section class="map" aria-label="教学样例街区">
-      <div class="map-head"><strong>教学样例街区</strong>${isSources || isReference ? '<div class="source-views" role="group" aria-label="资料视图"></div>' : ''}${hasDraft() && !isFlight ? '<span class="draft-label"'+(showingAlignedInput?' hidden':'')+'>浅红色 · 尚未应用</span>' : ''}<span data-testid="stage">场景阶段 ${stage} / ${steps.length}</span></div>
+      <div class="map-head"><strong>教学样例街区</strong>${isSources || isReference ? '<div class="source-views" role="group" aria-label="资料视图"></div>' : ''}${showingDraft && !isFlight ? '<span class="draft-label">浅红色 · 尚未应用</span>' : ''}<span data-testid="stage">场景阶段 ${stage} / ${steps.length}</span></div>
       <div id="city-mount"></div><p id="operation-feedback" role="status" hidden></p>
-      ${isReference || isFieldSurvey || isCoverage || isAlignment || showingAlignedInput ? '' : `<div class="timeline"><strong>观测时间</strong>${Math.max(stage, showingDraft ? number : 0) < 14 ?
+      ${isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<div class="timeline"><strong>观测时间</strong>${Math.max(stage, showingDraft ? number : 0) < 13 ?
         '<span class="time-hint">接入观测后可回放</span>' : `<div>${times.map((time, minute) =>
           `<button type="button" data-minute="${minute}" aria-pressed="${minute === session.minute}">${time}</button>`).join('')}</div>`}</div>`}
     </section>
@@ -294,14 +300,14 @@ function renderTraining(module, message = '', cameraView) {
       ${blocked ? `<div class="control-group"><p>请先完成前序搭建。当前场景显示你已完成的阶段。</p>
         <a class="button" href="${moduleLink(waitModule)}">继续第 ${progress + 1} 步 →</a></div>` :
         `<div class="control-group">
-          ${isPhoto || isSources || isReference || isFieldSurvey || isCoverage || isAlignment ? '' : `<label for="choice">${step.label}</label>
+          ${isPhoto || isSources || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
           <select id="choice"${locked ? ' disabled' : ''}></select>`}
           <div id="workbench"></div>
-          ${isReference || isFieldSurvey || isAlignment ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
+          ${isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
             ${isFlight ? '<span class="source-fill" aria-hidden="true"></span><span data-flight-label>' + applyText() + '</span>' : applyText()}</button>`}
           ${isFlight ? '<div id="flight-status"></div>' : ''}
-          ${isReference || isFieldSurvey || isFlight || isAlignment ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
-          ${done && nextModule && (!isFieldSurvey || completed.has('control')) && (!showingDraft || isFlight) ? `<button type="button" class="button secondary" id="next"${showingDraft ? ' hidden' : ''}>下一步 →</button>` : ''}
+          ${isReference || isFieldSurvey || isFlight || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
+          ${done && nextModule && (!isFieldSurvey || completed.has('control')) && (!isRegistry || ['building','bridge'].every(kind=>session.objectAssets?.some(asset=>asset.kind===kind))) && (!showingDraft || isFlight) ? `<button type="button" class="button secondary" id="next"${showingDraft ? ' hidden' : ''}>下一步 →</button>` : ''}
           ${done && !showingDraft && number === steps.length ? '<button type="button" class="button secondary" id="export">导出实验结果</button>' : ''}
           ${remote && done && !showingDraft && number === steps.length ? `<div class="control-group">
             ${delivered ? '<strong>成绩已回传实验空间</strong>' : '<button type="button" class="button" id="ilab-submit">' + (locked ? '重试回传' : '提交到实验空间') + '</button>'}
@@ -318,6 +324,7 @@ function renderTraining(module, message = '', cameraView) {
     const question = `是否重置 第${number}步 ${step.title}的实验？\n\n注意，一旦重置，本步骤及后续已完成的实验记录和数据将清空，本重置不影响前序步骤的实验内容。`;
     if (!confirm(question)) return;
     session = cityExperiment.resetStepProgress(session, number);
+    if (number<=8) city?.clearAlignment({discard:true});
     stepClock = { step: number, startedAt: Date.now() };
     city?.setFlightFootprints([]);
     save(undefined, number);
@@ -328,7 +335,7 @@ function renderTraining(module, message = '', cameraView) {
   revealCurrentStep();
   const mount = root.querySelector('#city-mount');
   const at = minute => {
-    const aligning=isAlignment||showingAlignedInput;
+    const aligning=isAlignment||isReconstruction||isQuality||isRegistry;
     return {
       ...(aligning ? visual(view.slice(0,6).concat(isAlignment?chosen:session.answers[6]),minute,surveyPoints)
         : hasDraft() ? previewVisual(view,[...view.slice(0,number-1),chosen],minute,surveyPoints) : visual(view,minute,surveyPoints)),
@@ -339,7 +346,7 @@ function renderTraining(module, message = '', cameraView) {
       flightSettings: isFlight ? flightSettings : session.appliedFlightSettings,
     };
   };
-  const road = !blocked && number === 13 ? (chosen || 'a') : null;
+  const road = !blocked && number === 12 ? (chosen || 'a') : null;
   function drawScene() {
     if (!isPhoto && !isReference && !isCoverage) city.update(at(session.minute), inspectDevice, 'training', road);
   }
@@ -366,13 +373,6 @@ function renderTraining(module, message = '', cameraView) {
   }
   function signal(event) {
     if (!mount.isConnected) return;
-    if (showingAlignedInput && event.kind==='products') {
-      showingAlignedInput=false;
-      city.clearAlignment();
-      drawScene();
-      const draftLabel=root.querySelector('.draft-label');
-      if (draftLabel) draftLabel.hidden=false;
-    }
     city?.setOperation?.({ ...event, step: number });
     const note = root.querySelector('#operation-feedback');
     note.hidden = !event.label;
@@ -502,19 +502,44 @@ function renderTraining(module, message = '', cameraView) {
         setActive(module,4);
       },
     });
-  } else if (showingAlignedInput) {
-    mountLocatedAlignmentView({
-      city,bounds:surveyBounds,cameraView,
-      legacy:session.answers[6]!=='anchored',
-      completed:new Set(session.tasks[7]||[]),
+  } else if (isReconstruction) {
+    mountReconstructionWork({
+      body:root.querySelector('#workbench'),city,bounds:surveyBounds,cameraView,retainedResult,done,locked,
       controls:cityExperiment.alignmentControls(surveyPoints,surveyBounds,session.answers[3]),
+      textured:completed.has('products'),refined:completed.has('refined'),
+      saveTexture() { record('products'); },
+      finish() {
+        record('products',{persist:false});
+        record('refined',{persist:false});
+        applyStep();
+      },
+    });
+  } else if (isQuality) {
+    mountQualityWork({
+      body:root.querySelector('#workbench'),city,bounds:surveyBounds,cameraView,retainedResult,completed,done,locked,record,
+      controls:cityExperiment.alignmentControls(surveyPoints,surveyBounds,session.answers[3]),
+      checks:cityExperiment.qualityChecks(session.answers,surveyPoints,surveyBounds),
+      refined:session.tasks[8]?.includes('refined'),
+      finish() {
+        record('residuals',{persist:false});
+        applyStep();
+      },
+    });
+  } else if (isRegistry) {
+    mountRegistryWork({
+      body:root.querySelector('#workbench'),city,bounds:surveyBounds,cameraView,retainedResult,completed,done,locked,record,
+      controls:cityExperiment.alignmentControls(surveyPoints,surveyBounds,session.answers[3]),
+      refined:session.tasks[8]?.includes('refined'),records:session.objectAssets,
+      checks:cityExperiment.qualityChecks(session.answers,surveyPoints,surveyBounds),
+      saveRecords(records) { session.objectAssets=records;save(); },
+      finish() { applyStep(); },
     });
   }
   if (!blocked) {
     updateApplyState();
     const body = root.querySelector('#workbench');
-    if (isFlight || (chosen && !locked && !isPhoto && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment)) {
-      const work = number <= 11 ? surveyWork : number <= 14 ? cityFieldwork : monitoringWork;
+    if (isFlight || (chosen && !locked && !isPhoto && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry)) {
+      const work = number <= 10 ? surveyWork : number <= 13 ? cityFieldwork : monitoringWork;
       work.open(number, kit(body));
     }
   }
@@ -566,6 +591,7 @@ function renderTraining(module, message = '', cameraView) {
     if (resetLater) {
       session.answers.length = number - 1;
       if (number < 4) session.surveyPoints = [];
+      if (number < 10) delete session.objectAssets;
       if (number < 5) {
         delete session.flightSettings;
         delete session.appliedFlightSettings;
@@ -587,15 +613,16 @@ function renderTraining(module, message = '', cameraView) {
     session.active[module.id] = number;
     save(stepClock);
     stepClock = { step: number, startedAt: Date.now() };
-    render(isReference || isFieldSurvey || isFlight || isAlignment ? '' : isCoverage ? '测区内的补采结果已保存。' : isSources ? '三份资料已应用到本次工程。' : '已应用。查看三维场景中的变化。');
-    root.querySelector(isFlight ? '.flight-inspect' : isReference || isFieldSurvey || isAlignment ? '#next' : '#apply')?.focus();
+    render(isReference || isFieldSurvey || isFlight || isAlignment ? '' : isCoverage ? '测区内的补采结果已保存。' : isSources ? '三份资料已应用到本次工程。' : '已应用。查看三维场景中的变化。', {keepReconstruction:isReconstruction||isQuality||isRegistry});
+    root.querySelector(isFlight ? '.flight-inspect' : isQuality ? '.quality-report-link' : isReference || isFieldSurvey || isAlignment || isReconstruction ? '#next' : '#apply')
+      ?.focus({preventScroll:isReconstruction||isQuality||isRegistry});
   }
   root.querySelector('#apply')?.addEventListener('click', applyStep);
   root.querySelector('#next')?.addEventListener('click', () => {
     session.active[nextModule.id] = nextNumber;
     save();
     if (nextModule.id !== module.id) location.hash = nextModule.id;
-    else render();
+    else render(undefined,{keepReconstruction:isReconstruction||isQuality||isRegistry});
   });
   root.querySelector('#export')?.addEventListener('click', downloadResults);
   root.querySelectorAll('[data-step]').forEach(button => {
@@ -613,15 +640,16 @@ function renderTraining(module, message = '', cameraView) {
   });
 }
 
-function render(message) {
+function render(message,{keepReconstruction=false}={}) {
   const cameraView=city?.locatedCameraView();
-  city?.clearAlignment();
+  const retainedResult=keepReconstruction?city?.finishedReconstruction():null;
+  if (!retainedResult) city?.clearAlignment();
   city?.setSurveyPlacement('');
   city?.setFlightFootprints([]);
   city?.setOperation?.(null);
   city?.attachCamera(null);
   const module = modules.find(item => location.hash === moduleLink(item));
-  if (module) renderTraining(module, message, cameraView);
+  if (module) renderTraining(module, message, cameraView, retainedResult);
   else renderHome();
 }
 async function start() {
@@ -634,9 +662,9 @@ async function start() {
       storageKey = 'city-ilab:pending:' + remote.originId;
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
-        if (!remote.submission && Array.isArray(stored)) pending = stored;
+        if (!remote.submission && Array.isArray(stored)) pending = stored.map(cityExperiment.migrateProgressEntry);
       } catch { /* 以服务端记录恢复。 */ }
-      session = pending.at(-1)?.draft || remote.draft;
+      session = cityExperiment.migrateProgress(pending.at(-1)?.draft || remote.draft);
       window.addEventListener('online', () => void flush());
     }
   }

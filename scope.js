@@ -9,6 +9,9 @@ globalThis.citySurveyMap = (() => {
   const leftBank = z => 22 + 6.1 * Math.sin(z * .041) + 1.45 * Math.sin(z * .078);
   const rightBank = z => 56 + 5.1 * Math.sin(z * .04 + .64) + 1.55 * Math.sin(z * .073);
   const bridgeDeckElevation = x => .30 + 2.35 * Math.max(0, Math.min(1, (x - 1) / 19, (71 - x) / 13));
+  const bridgePiers = z => [26,42,56].flatMap(x => [-4.3,4.3].map(offset => ({
+    x, z:z+offset, y:.02, height:5.1, radius:.85,
+  })));
   function bankProfile(z) {
     const crest = 1.75 - 1.43 * Math.max(0, 1 - ((z - 4) / 34) ** 2);
     const left = leftBank(z), right = rightBank(z);
@@ -122,7 +125,7 @@ globalThis.citySurveyMap = (() => {
     const y = (area.minZ - extent.minZ) * sy;
     return {x, y, width:(area.maxX - area.minX) * sx, height:(area.maxZ - area.minZ) * sy};
   }
-  return {extent, orthophoto, presets, required, roadsX, roadsZ, leftBank, rightBank, bridgeDeckElevation, bankProfile, parcels,
+  return {extent, orthophoto, presets, required, roadsX, roadsZ, leftBank, rightBank, bridgeDeckElevation, bridgePiers, bankProfile, parcels,
     buildingBase, buildingHeight, buildingsForSide, buildingFootprints, buildingAt, lake, shoreShape, lakeDistance,
     groundElevation, surveySurface, imageCrop, valid};
 })();
