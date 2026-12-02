@@ -269,6 +269,7 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   const scanFraction=.82, travelFraction=.12, featherFraction=.022;
   const meshFront={value:minX-1};
   let product='', lastPresentedProduct='', productElapsed=0, lastProductFrame=null, onProductComplete;
+  let restoring=null, restoreRefinement=false;
 
   function prepareMesh() {
     if (patches) return;
@@ -1093,16 +1094,25 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       prepareRefinement();
       startProduct('refining',complete);
     },
-    async restoreTextured(refined=false) {
-      if (product===(refined?'refined':'textured')) return true;
+    restoringProduct: ()=>Boolean(restoring),
+    restoreTextured(refined=false) {
+      if (product==='refined'||(!refined&&product==='textured')) return Promise.resolve(true);
+      restoreRefinement ||= refined;
+      if (restoring) return restoring;
       prepareMesh();
       product='mesh';
       request();
-      if (!await loadProductTextures() || disposed) return false;
-      if (refined) prepareRefinement();
-      product=refined?'refined':'textured';
-      request();
-      return true;
+      restoring=loadProductTextures().then(ready=>{
+        if (!ready||disposed) return false;
+        if (restoreRefinement) prepareRefinement();
+        product=restoreRefinement?'refined':'textured';
+        request();
+        return true;
+      }).finally(()=>{
+        restoring=null;
+        restoreRefinement=false;
+      });
+      return restoring;
     },
     sequence: ()=>frame,
     featurePoint(position,index) {

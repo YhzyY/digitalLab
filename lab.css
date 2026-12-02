@@ -346,9 +346,8 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 .registry-status { line-height: 1.65; color: #435d50; }
 .registry-tasks { padding-block: 8px; border-top: 1px solid #d4ded5; }
 .registry-tasks p { margin: 8px 0; font-size: .9rem; }
-.registry-tasks details { font-size: .85rem; color: #466354; margin: 12px 0; }
-.registry-tasks summary { cursor: pointer; padding-block: 6px; }
-.registry-tasks select { margin-top: 5px; }
+.registry-tasks [data-registry-task]:not([data-complete]) { color: #ad2939; }
+.registry-guide { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .registry-identity { margin-top: 16px; padding: 16px; border: 1px solid #b6cbd7; border-radius: 8px; background: #f5f9fc; }
 .registry-identity h3 { margin: 0; font-size: 1.08rem; color: #215975; }
 .registry-object-id { font-size: .8rem; color: #526775; margin: 6px 0 14px; }
@@ -365,9 +364,9 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 .registry-data-label::after { content: ''; position: absolute; width: 1px; height: 12px; background: #2683b8; top: 100%; left: 50%; }
 .registry-data-label:hover { background: #144e7a; }
 .registry-toast { position: fixed; z-index: 50; top: 80px; left: 50%; transform: translateX(-50%); padding: 12px 22px; background: #245e48; border: 1px solid #b0dfc5; border-radius: 7px; color: white; box-shadow: 0 4px 18px #183b4a25; }
-.registry-tasks[hidden], .registry-identity[hidden], .registry-finished[hidden], .registry-data-label[hidden] { display: none; }
-.quality-calculating { display: inline-flex; align-items: center; gap: 5px; height: 26px; }
-.quality-calculating i { width: 5px; height: 5px; background: #496557; border-radius: 50%; animation: quality-dot 620ms ease-in-out both; }
+.registry-segment[hidden], .registry-tasks[hidden], .registry-identity[hidden], .registry-finished[hidden], .registry-data-label[hidden] { display: none; }
+.quality-table .quality-calculating { display: inline-flex; align-items: center; gap: 5px; height: 26px; }
+.quality-calculating i { display: block; width: 6px; height: 6px; background: #496557; border-radius: 50%; animation: quality-dot 620ms ease-in-out both; }
 .quality-calculating i:nth-child(2) { animation-delay: 120ms; }
 .quality-calculating i:nth-child(3) { animation-delay: 240ms; }
 @keyframes quality-dot { 0%, 100% { transform: translateY(0); opacity: .45; } 45% { transform: translateY(-5px); opacity: 1; } }

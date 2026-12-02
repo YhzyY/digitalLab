@@ -3,13 +3,15 @@ const { createHash, randomUUID } = require('node:crypto');
 
 require('../scope.js');
 require('../registry-data.js');
+require('../inspection.js');
+require('../scenarios.js');
 require('../experiment.js');
 require('../survey-work.js');
 require('../monitoring-work.js');
 require('../fieldwork.js');
 const { modules, steps, times, result, importedMaterials, surveyPointsInBounds, surveyRows, surveyLimit, normalizeFlightSettings, coverageCasesForBounds, alignmentControls, controlsCanLocate } = globalThis.cityExperiment;
 const { requirements } = globalThis.cityFieldwork;
-const curriculumVersion = 'v2.2';
+const curriculumVersion = 'v2.5';
 
 class LabError extends Error {
   constructor(message, status = 400, code = null) {
@@ -89,7 +91,23 @@ function createAttempt() {
 }
 
 function currentAttempt(attempts) {
-  if (attempts.at(-1)?.curriculumVersion !== curriculumVersion) attempts.push(createAttempt());
+  const prior=attempts.at(-1);
+  if (prior?.curriculumVersion !== curriculumVersion) {
+    const next=createAttempt();
+    if(prior?.curriculumVersion==='v2.2'&&!prior.submission){
+      const old=cityExperiment.migrateProgress(prior.draft);
+      next.draft=old.answers.length>=10?cityExperiment.resetStepProgress(old,11):{...old};
+      next.records=prior.records.slice(0,next.draft.answers.length);
+    }
+    if(['v2.3','v2.4'].includes(prior?.curriculumVersion)){
+      const ordered=cityExperiment.reorderObservations(cityExperiment.migrateProgress(prior.draft));
+      next.createdAt=prior.createdAt;
+      next.draft=cityExperiment.resumeStationProgress(structuredClone(ordered));
+      next.records=prior.records.slice(0,next.draft.answers.length);
+      if(prior.curriculumVersion==='v2.3'&&next.records.length>=15)[next.records[13],next.records[14]]=[next.records[14],next.records[13]];
+    }
+    attempts.push(next);
+  }
   const attempt = attempts.at(-1);
   if (attempt.draft.stepVersion !== 2) {
     attempt.draft = globalThis.cityExperiment.migrateProgress(attempt.draft);
@@ -120,6 +138,10 @@ function saveProgress(attempt, entry = {}, now = Date.now()) {
       !draft.answers.every((answer, i) => steps[i].options.some(([id]) => id === answer))) {
     throw new LabError('实验步骤数据不正确。');
   }
+  const report=draft.report && cityScenarios.validateReport(draft.report) ? {
+    id:draft.report.id, missing:draft.report.missing, before:draft.report.before, after:draft.report.after, analysis:draft.report.analysis.trim(),
+  } : null;
+  if (action?.step===20&&!report) throw new LabError('请完成并提交有效的复验报告。');
   const previous = attempt.draft.answers;
   const answers = [...draft.answers];
   const minute = Number.isInteger(draft.minute) && draft.minute >= 0 && draft.minute < times.length ? draft.minute : 0;
@@ -159,16 +181,23 @@ function saveProgress(attempt, entry = {}, now = Date.now()) {
     if (step.options.some(([id]) => id === value)) choices[step.number] = value;
     const marks = draft.tasks?.[step.number];
     const legacyCoverage = step.number === 6 && ['bank','corner'].includes(answers[5]);
-    const expected = step.number === 6
+    const legacyInventory=step.number===11 && previous.length>=11 && action?.step!==11 && Array.isArray(marks) && ['A','B','C'].every(id=>marks.includes(id)) && !marks.some(id=>cityInspection.criteria.includes(id));
+    const expected = legacyInventory ? ['A','B','C'] : step.number === 6
       ? (legacyCoverage ? ['supplement'] : coverageCasesForBounds(bounds))
       : step.number === 7 && ['control','position'].includes(answers[6]) ? ['matching']
       : (requirements[step.number] || []).map(([id]) => id);
     const completed = step.number === 2 ? importedMaterials(marks, previous[1])
+      : step.number===11 && Array.isArray(marks) ? [...new Set(marks)].filter(id=>expected.includes(id) && (!id.startsWith('logged-')||marks.includes(id.replace('logged-','found-'))))
       : Array.isArray(marks) ? expected.filter(id => marks.includes(id)) : [];
     if (step.number === action?.step && completed.length !== expected.length) {
       throw new LabError('请先完成第 ' + step.number + ' 步的训练任务。');
     }
     if (completed.length) tasks[step.number] = completed;
+  }
+  // An older student may already have completed video before reaching cleaning.
+  // Preserve those saved operations until the new step 15 becomes available.
+  if(lastAccessible===14 && attempt.draft.tasks?.[15] && !changed){
+    tasks[15]=attempt.draft.tasks[15];
   }
   for (const module of modules) {
     const value = draft.active?.[module.id];
@@ -191,13 +220,25 @@ function saveProgress(attempt, entry = {}, now = Date.now()) {
     const elapsed = Math.max(1, Math.ceil((now - started) / 1000));
     attempt.records.length = answers.length;
     attempt.records[index] = {
+      ...(action.step===20 ? {report} : {}),
       startTime: old?.startTime ?? started, endTime: now, minute, tasks: tasks[action.step] || [],
       timeUsed: (old?.timeUsed ?? 0) + elapsed, repeatCount: (old?.repeatCount ?? 0) + 1,
     };
   } else if (previous.length !== answers.length || answers.some((answer, index) => answer !== previous[index])) {
     throw new LabError('步骤变更需要对应的操作记录。');
   }
+  const streamTime=lastAccessible>=13&&cityScenarios.validTime(draft.streamTime)?draft.streamTime:undefined;
+  const streamPose=lastAccessible>=13&&cityExperiment.streamPose(draft.streamPose);
+  const fusionPose=lastAccessible>=16&&cityExperiment.streamPose(draft.fusionPose);
+  const fusionJournal=lastAccessible>=16?cityScenarios.normalizeFusionJournal(draft.fusionJournal):[];
+  const trafficDraft=lastAccessible>=18&&cityScenarios.forStartTime(streamTime).trafficDraft(draft.trafficDraft);
   attempt.draft = { stepVersion: 2, answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
+    ...(streamTime?{streamTime}:{}),
+    ...(streamPose?{streamPose}:{}),
+    ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
+    ...(trafficDraft?{trafficDraft}:{}),
+    ...(lastAccessible>=20&&report?{report}:{}),
+    ...(lastAccessible>=20&&cityScenarios.replay(draft.retest?.id,draft.retest?.missing)?{retest:{id:draft.retest.id,missing:draft.retest.missing}}:{}),
     ...(lastAccessible >= 10 ? {objectAssets:globalThis.cityRegistry.normalize(draft.objectAssets ?? attempt.draft.objectAssets,bounds)} : {}),
     ...(lastAccessible >= 5 ? {flightSettings:flightDraft} : {}),
     ...(answers[4] ? {appliedFlightSettings:action?.step === 5 ? flightDraft : appliedBefore} : {}),
@@ -206,6 +247,7 @@ function saveProgress(attempt, entry = {}, now = Date.now()) {
 
 function buildResult(attempt, username, appid, title = '孪生城市多源数据融合与智能态势感知虚拟仿真实验') {
   const { draft, records } = attempt;
+  const observations=cityScenarios.forStartTime(draft.streamTime);
   if (draft.answers.length !== steps.length || records.length !== steps.length || steps.some((_, index) => !records[index])) {
     throw new LabError('请完成全部 ' + steps.length + ' 步后再提交。');
   }
@@ -215,15 +257,21 @@ function buildResult(attempt, username, appid, title = '孪生城市多源数据
   const timeUsed = Math.min(recordedSeconds, Math.max(1, Math.ceil((endTime - startTime) / 1000)));
   const scoredSteps = steps.map(({ number, title, options }, index) => {
     const answer = draft.answers[index];
-    const { minute, tasks, ...record } = records[index];
+    const { minute, tasks, report, ...record } = records[index];
     const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
-    const maxScore = Math.floor(100 / steps.length) + (index < 100 % steps.length ? 1 : 0);
+    const maxScore = cityScenarios.weights[index];
+    const rubric=cityScenarios.rubric[number];
+    const score=rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore;
     return {
-      seq: number, title, ...record, expectTime: 60, maxScore, score: maxScore, evaluation: '已完成',
-      scoringModel: '联调完成分：完成该步训练任务并应用参数计 ' + maxScore + ' 分',
+      seq: number, title, ...record, expectTime: 60, maxScore, score, evaluation: '已完成',
+      scoringModel: rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'联调完成分：完成该步训练任务并应用参数计 ' + maxScore + ' 分',
       ext_data: { choice: options.find(([id]) => id === answer)[1], window: times[minute],
         tasks, evidence, ...(number === 4 && answer === 'field' ? { surveyMeasurements: surveyRows(draft.surveyPoints ?? []) } : {}),
         ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
+        ...(number>=11&&number<=19 ? {observations:observations.evidence(number,tasks)}:{}),
+        ...(number===13&&draft.streamTime?{streamTime:draft.streamTime}:{}),
+        ...(number===20 && report ? {report:{...cityScenarios.replay(report.id,report.missing),...report}}:{}),
+        ...(number===16 ? {datasets:observations.packages(),fusion:observations.fusionResult(draft.fusionJournal)}:{}),
         ...(number === 10 ? {objectAssets:draft.objectAssets||[]} : {}),
         ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
     };

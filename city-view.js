@@ -99,7 +99,7 @@ globalThis.createCityView = function createCityView() {
       scene.add(cadGround);
     }
     if (cadGround) cadGround.visible = enabled;
-    root.dataset.basemap = alignment ? 'aerial' : enabled ? 'cad' : '';
+    root.dataset.basemap = alignmentOptions?.operational ? 'refined' : alignment ? 'aerial' : enabled ? 'cad' : '';
   }
 
   function setFlightFootprints(footprints) {
@@ -246,6 +246,41 @@ globalThis.createCityView = function createCityView() {
       p.zoom = Math.max(.48, p.zoom / 1.2);
     request();
   }
+  let focusStarted=0;
+  function focusStation(id,mode,onArrival){
+    const station=cityScenarios.stationById[id];
+    const step=visual.scenario?.number;
+    if(!station||!(step>=12&&step<=19))return;
+    const analysis=mode==='analysis'&&step===15;
+    if(mode==='matched'){focusStarted=performance.now();request();return;}
+    const [x,y,z]=station.anchor;
+    // Target offsets retain the approach road, river or park as a visual landmark.
+    const views={
+      'residence-north':[-1.10,.43,-12,5,71],
+      'residence-south':[-2.80,.47,3,-8,67],
+      'junction-west':[-1.85,.82,6,4,76],
+      'junction-east':[1.72,.84,-6,-7,76],
+      'river-bank':[-.68,.80,-5,5,70],
+    };
+    // From the park, frame the bridge on the left and the south-side buildings on the right.
+    const [azimuth,elevation,dx,dz,height]=analysis?[-2.42,.47,-5.4,-7.6,63]:views[id];
+    const aspect=canvas.clientWidth/Math.max(1,canvas.clientHeight);
+    const fullTurn=Math.PI*2;
+    const target={...start,x:x+dx,y:station.kind==='alarm'?y*.44:y,z:z+dz,elevation,
+      azimuth:azimuth+Math.round((pose.azimuth-azimuth)/fullTurn)*fullTurn,
+      zoom:Math.max(239,405/aspect)/(.87*Math.max(height,92/aspect))};
+    pose.street=false;
+    // A review starts its paired pulse on arrival. Replacing the camera
+    // transition also discards the previous destination's arrival callback.
+    const atTarget=()=>['azimuth','elevation','zoom','x','y','z','shiftY'].every(key=>Math.abs(pose[key]-target[key])<.001);
+    const startPulse=()=>{focusStarted=performance.now();onArrival?.(atTarget);};
+    if(reduced||atTarget()){cameraTransition=null;Object.assign(pose,target);startPulse();request();}
+    else {
+      const pulseOnArrival=mode==='review'||analysis;
+      focusStarted=pulseOnArrival?null:performance.now();
+      moveCamera(target,720,pulseOnArrival?startPulse:undefined);
+    }
+  }
   function focusAlignmentControls() {
     const wide=overview();
     alignmentCamera={...wide,azimuth:-.15,elevation:.19,zoom:wide.zoom*1.17,y:5,shiftY:.27};
@@ -356,14 +391,30 @@ globalThis.createCityView = function createCityView() {
         const el = document.createElement(m.id ? 'button' : 'span');
         el.textContent = m.text;
         el.className = 'city-pin';
+        if(m.guide)el.dataset.associationGuide='';
         const pink = visual.draft && visual.draftStep === m.step;
         el.style.cssText = `position:absolute;left:0;top:0;white-space:nowrap;pointer-events:${m.id ? 'auto' : 'none'};font:650 11px/1.3 system-ui,sans-serif;color:${pink ? '#773954' : '#214c49'};padding:4px 8px;border:1px solid ${pink ? '#dd94ad' : '#88aca0'};border-radius:5px;background:${pink ? '#ffe3ec' : '#fffffff2'};box-shadow:0 2px 6px #294c4120;`;
         if (m.id) {
           el.type = 'button';
           el.dataset.device = m.id;
-          el.setAttribute('aria-label', '查看设备 ' + m.id);
+          el.setAttribute('aria-label', visual.scenario ? m.text : '查看设备 ' + m.id);
+          if (m.id.startsWith('site-')) {
+            el.ondragover = event => event.preventDefault();
+            el.ondrop = event => { event.preventDefault(); onPick?.(m.id,event.dataTransfer.getData('text/plain')); };
+          }
           el.style.cursor = 'pointer';
           el.onclick = () => onPick?.(m.id);
+        }
+        if(m.icon){
+          el.textContent='';
+          el.title=m.text;
+          if(m.streamStation)el.dataset.streamStation=m.streamStation;
+          el.toggleAttribute('data-stream-online',!!m.online);
+          el.toggleAttribute('data-stream-joining',!!m.joining);
+          el.toggleAttribute('data-device-focus',!!m.focused);
+          el.setAttribute('aria-label',m.text);
+          el.classList.add('inspection-device');
+          el.dataset.instrument=m.icon;
         }
         if (m.kind) {
           el.className = 'city-pin survey-flag';
@@ -372,7 +423,7 @@ globalThis.createCityView = function createCityView() {
         }
         const stem = document.createElement('i');
         stem.setAttribute('aria-hidden', 'true');
-        stem.style.cssText = 'position:absolute;left:50%;top:100%;width:1px;height:8px;background:#547e72';
+        stem.style.cssText = 'position:absolute;left:50%;top:100%;width:1px;height:8px;background:#547e72;pointer-events:none';
         el.append(stem);
         pins.append(el);
       }
@@ -411,7 +462,9 @@ globalThis.createCityView = function createCityView() {
     const w = Math.min(width, 480), h = Math.min(height, Math.round(w * 9 / 16));
     if (!w || !h)
       return;
-    const p = city.cameraPose();
+    const station=cityScenarios.sites.C.station;
+    const [x,y,z]=station.anchor;
+    const p = visual.scenario ? {eye:station.position,target:[x+12,y+1,z]} : city.cameraPose();
     monitor.position.fromArray(p.eye);
     monitor.lookAt(...p.target);
     monitor.aspect = w / h;
@@ -420,14 +473,15 @@ globalThis.createCityView = function createCityView() {
     renderer.setScissor(0, 0, w, h);
     renderer.setScissorTest(true);
     renderer.setClearColor('#bbdff1', 1);
-    city.monitorTraffic(true);
+    if(!visual.scenario)city.monitorTraffic(true);
     renderer.render(scene, monitor);
-    city.monitorTraffic(false);
+    if(!visual.scenario)city.monitorTraffic(false);
     if (monitorCanvas.width !== 480 || monitorCanvas.height !== 270) {
       monitorCanvas.width = 480;
       monitorCanvas.height = 270;
     }
     monitorCtx.drawImage(canvas, 0, canvas.height - Math.round(h * dpr), Math.round(w * dpr), Math.round(h * dpr), 0, 0, 480, 270);
+    if(visual.scenario&&monitorCanvas.dataset.detect==='true')city.drawDetections(monitorCtx,monitor,480,270);
     renderer.setScissorTest(false);
     renderer.setClearColor(0x000000, 0);
     renderer.setViewport(0, 0, width, height);
@@ -440,7 +494,7 @@ globalThis.createCityView = function createCityView() {
       cachedReconstruction=null;
     }
     if (!alignment) return;
-    if (!discard&&['textured','refined'].includes(alignment.modelKind())) {
+    if (!discard&&(alignment.restoringProduct()||['textured','refined'].includes(alignment.modelKind()))) {
       cachedReconstruction?.scene.dispose();
       cachedReconstruction={scene:alignment,key:JSON.stringify([alignmentOptions.bounds,alignmentOptions.controls]),
         pose:{...pose}};
@@ -459,39 +513,67 @@ globalThis.createCityView = function createCityView() {
   }
 
   function mountAlignment(options) {
+    if (!scene) return null;
     if (alignment&&alignment===options.retainedResult) {
       registry?.dispose(); registry=null;
       canvas.style.cursor='';
       alignmentOptions.overlays.forEach(node=>node.remove());
-      alignmentOptions=options;
-      request();
-      return alignment;
-    }
-    clearAlignment();
-    if (!scene) return null;
-    alignmentOptions=options;
-    root.dataset.alignment='true';
-    const cacheKey=JSON.stringify([options.bounds,options.controls]);
-    const cached=options.reuseProduct&&cachedReconstruction?.key===cacheKey?cachedReconstruction:null;
-    if (cached) {
-      alignment=cached.scene;
-      alignment.setVisible(true);
-      cachedReconstruction=null;
     } else {
-      if (cachedReconstruction&&cachedReconstruction.key!==cacheKey) {
-        cachedReconstruction.scene.dispose();
+      clearAlignment();
+      const cacheKey=JSON.stringify([options.bounds,options.controls]);
+      const cached=options.reuseProduct&&cachedReconstruction?.key===cacheKey?cachedReconstruction:null;
+      if (cached) {
+        alignment=cached.scene;
+        alignment.setVisible(true);
         cachedReconstruction=null;
+      } else {
+        if (cachedReconstruction&&cachedReconstruction.key!==cacheKey) {
+          cachedReconstruction.scene.dispose();
+          cachedReconstruction=null;
+        }
+        alignment=createAlignmentScene({...options,scene,trees:city.surveyTrees,clipPlanes:cutPlanes,request,softwareRenderer});
       }
-      alignment=createAlignmentScene({...options,scene,trees:city.surveyTrees,clipPlanes:cutPlanes,request,softwareRenderer});
+      if (!options.operational) {
+        const {cameraView}=options;
+        Object.assign(pose,cameraView?.scopeKey===scopeKey ? cameraView.pose : cached?.pose||{...overview(),y:22});
+      }
     }
-    canvas.before(alignment.basemap);
-    canvas.after(alignment.colorCanvas);
-    renderer.clippingPlanes=[];
-    root.dataset.basemap='aerial';
-    const {cameraView}=options;
-    Object.assign(pose,cameraView?.scopeKey===scopeKey ? cameraView.pose : cached?.pose||{...overview(),y:22});
+    alignmentOptions=options;
+    if (options.operational) {
+      delete root.dataset.alignment;
+      alignment.basemap.remove();
+      alignment.colorCanvas.remove();
+    } else {
+      root.dataset.alignment='true';
+      canvas.before(alignment.basemap);
+      canvas.after(alignment.colorCanvas);
+    }
+    renderer.clippingPlanes=options.operational&&bounds?cutPlanes:[];
+    root.dataset.basemap=options.operational?'refined':'aerial';
     request();
     return alignment;
+  }
+
+  function mountRefinedModel(options) {
+    const owner={...options,reuseProduct:true,operational:true,overlays:[]};
+    const model=mountAlignment(owner);
+    if (!model||model.modelKind()==='refined') return;
+    // A fresh page has the saved experiment, but no live Three.js model yet.
+    model.setVisible(false);
+    model.restore(true);
+    model.restoreTextured(true).catch(()=>false).then(ready=>{
+      if (alignmentOptions!==owner) return;
+      if (ready) model.setVisible(true);
+      else {
+        const error=document.createElement('div');
+        error.className='city-error';
+        error.setAttribute('role','alert');
+        error.textContent='无法加载精修模型的航拍纹理，请重新打开此步骤。';
+        owner.overlays.push(error);
+        root.append(error);
+      }
+      request();
+    });
   }
 
   function draw(time) {
@@ -519,22 +601,30 @@ globalThis.createCityView = function createCityView() {
       showcase.azimuth += dt * .036;
     advanceCamera(time);
     positionCamera(width, height);
-    const report = city.update(visual, active ? dt : 0, preview, !!monitorCanvas?.isConnected);
+    if(focusStarted===null&&!cameraTransition)focusStarted=time;
+    const focus=visual.scenario?.stationFocus;
+    const focused=focus&&focusStarted!==null;
+    const frame=focus?{...visual,scenario:{...visual.scenario,showFocus:focused,showGuide:focus.mode==='select'&&!cameraTransition}}:visual;
+    const pulse=focused&&!reduced ? .5+.5*Math.cos((time-focusStarted)*Math.PI*2/1600) : 1;
+    if(focused)pins.style.setProperty('--device-pulse',pulse.toFixed(3));
+    const report = city.update(frame, active ? dt : 0, preview, !!monitorCanvas?.isConnected,pulse);
     const sk = report.visible.join(',') + visual.answers?.slice(0, 11).join('|');
     if (sk !== shadowKey) {
       renderer.shadowMap.needsUpdate = true;
       shadowKey = sk;
     }
-    ground.visible = report.stage >= 8;
-    root.style.background = report.stage >= 8 ? 'linear-gradient(155deg,#bceaff 0%,#92d9f7 54%,#b5e5f8 100%)' : 'linear-gradient(155deg,#f1f7f7,#dcebee)';
+    ground.visible = report.stage >= 8 && !visual.useRefinedModel;
+    root.style.background = ground.visible ? 'linear-gradient(155deg,#bceaff 0%,#92d9f7 54%,#b5e5f8 100%)' : 'linear-gradient(155deg,#f1f7f7,#dcebee)';
     const alignmentMoving=alignment?.update(time);
-    const registryMoving=registry?.update(time);
+    const registryMoving=registry?.update(time,camera,width,height);
     let alignmentFeedback=false;
     if (alignment) {
-      alignment.projectBasemap(camera,width,height);
       alignment.projectProductColors(camera,width,height,softwareRenderer&&moving);
-      root.dataset.alignmentTethers=alignment.tetherLengths().map(length=>length.toFixed(2)).join(',');
       root.dataset.alignmentModel=alignment.modelKind();
+    }
+    if (alignment&&!alignmentOptions.operational) {
+      alignment.projectBasemap(camera,width,height);
+      root.dataset.alignmentTethers=alignment.tetherLengths().map(length=>length.toFixed(2)).join(',');
       const project=vector=>{
         point.copy(vector).project(camera);
         return [(point.x*.5+.5)*width,(.5-point.y*.5)*height,
@@ -559,7 +649,7 @@ globalThis.createCityView = function createCityView() {
     });
     updatePins(markers, width, height);
     Object.assign(root.dataset, { visualStep: String(visual.stage), layers: report.visible.join(','), vehicles: String(report.count), firstVehiclePosition: report.first, dronePosition: report.dronePosition?.join(',') || '', waterHeight: report.waterHeight.toFixed(2), roadDepth: String(report.depth), markers: markers.map(m => m.text).join(' | ') });
-    if (alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || active && (preview || report.animated) || monitorCanvas?.isConnected)
+    if (alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && (preview || report.animated) || monitorCanvas?.isConnected)
       request();
   }
   function request() { if (!raf)
@@ -573,10 +663,16 @@ globalThis.createCityView = function createCityView() {
     toolbar();
     request();
   };
+  function stationAtPointer(e){
+    if(visual.scenario?.number!==12||!camera)return null;
+    const rect=canvas.getBoundingClientRect();
+    raycaster.setFromCamera(new T.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);
+    return city.pickStation(raycaster,bounds);
+  }
   canvas.onpointerdown = e => {
     if (e.button !== 0 || alignmentTour)
       return;
-    drag = { x: e.clientX, y: e.clientY, moved: false };
+    drag = { x: e.clientX, y: e.clientY, moved: false, station:stationAtPointer(e) };
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove = e => {
@@ -609,6 +705,11 @@ globalThis.createCityView = function createCityView() {
         pickCad((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
         drag = null;
         return;
+      }
+      if(visual.scenario?.number===12&&camera){
+        const id=stationAtPointer(e);
+        if(id&&id===drag.station)onPick?.(id);
+        drag=null;return;
       }
       const hit = root.hotspots?.find(m => Math.hypot(m.x - e.clientX + rect.left, m.y - e.clientY + rect.top) < 14);
       if (hit)
@@ -686,8 +787,11 @@ globalThis.createCityView = function createCityView() {
       preview = mode === 'preview';
       if (preview || next.stage !== visual.stage) setOperation(null);
       const cadFlightChanged = Boolean(visual.cadBasemap && visual.flightSettings) !== Boolean(next.cadBasemap && next.flightSettings);
+      const leavingFocus=visual.scenario?.stationFocus&&!next.scenario?.stationFocus;
+      const previousStep=visual.scenario?.number;
       visual = next;
       applyScope(next);
+      if(leavingFocus){cameraTransition=null;Object.assign(pose,overview());}
       if (!preview && cadFlightChanged) Object.assign(pose,overview());
       enableCadBasemap(!preview && Boolean(next.cadBasemap));
       onPick = pick;
@@ -713,12 +817,32 @@ globalThis.createCityView = function createCityView() {
         else if (pose.street)
           setCamera('home');
       }
+      const step=next.scenario?.number;
+      // Earlier attempts have no saved fusion camera. Use the same block overview on each case.
+      const initialPose=next.scenario?.initialPose||(step>=17&&step<=19?overview():null);
+      if(initialPose&&previousStep!==step){
+        cameraTransition=null;
+        for(const key of Object.keys(start))pose[key]=initialPose[key];
+        if(typeof initialPose.playing==='boolean'){playing=initialPose.playing;toolbar();}
+      }
       root.dataset.mode = mode;
       root.dataset.draft = String(!!next.draft);
       request();
     },
     setOperation,
+    focusStation,
+    scenePose(step){
+      if(visual.scenario?.number!==step)return;
+      const selected=visual.scenario.stationFocus;
+      return {...pose,...(selected?{stationId:selected.id}:{}),...(step===16?{playing}:{})};
+    },
+    showStreamOverview(){
+      cameraTransition=null;
+      Object.assign(pose,overview());
+      request();
+    },
     mountAlignment,
+    mountRefinedModel,
     mountRegistry(options) {
       registry?.dispose();
       if (!scene) return null;

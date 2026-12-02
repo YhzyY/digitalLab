@@ -1,46 +1,35 @@
 'use strict';
 
-function mountRegistryWork({body,city,bounds,controls,checks=[],cameraView,retainedResult,refined,completed,done,locked,records,record,saveRecords,finish}) {
+function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraView,retainedResult,refined,completed,done,locked,records,record,saveRecords,finish}) {
   const layer=document.createElement('div');
   layer.className='alignment-targets registry-labels';
   let assets=cityRegistry.normalize(records,bounds), ready=false, registry, selected;
   const labels=new Map();
   let segmented=completed.has('segmented')||assets.length>0;
-  // Keep the completed quality view intact until the student starts segmentation.
-  const checkMarkers=segmented?[]:checks.map(({field})=>{
-    const marker=document.createElement('button');marker.type='button';
-    marker.className='quality-marker';marker.dataset.measured='';marker.disabled=true;
-    marker.textContent=field.name;marker.hidden=true;layer.append(marker);
-    return {field,marker};
-  });
   body.innerHTML=`<button class="button registry-segment" type="button" disabled>一键单体化</button>
     <p class="registry-status" role="status">正在打开三维模型…</p>
-    <div class="registry-tasks" hidden>
+    <div class="registry-tasks">
       <p data-registry-task="building">① 点击模型中的一栋楼，填写数字身份证</p>
       <p data-registry-task="bridge">② 点击模型中的一座桥，填写数字身份证</p>
-      <details><summary>从对象列表选择</summary><label for="registry-object">单体对象</label><select id="registry-object"><option value="">请选择</option></select></details>
     </div>
     <section class="registry-identity" aria-labelledby="registry-title" hidden></section>
     <p class="registry-finished" role="status" hidden>城市对象建档完成。你已成功将真实的物理世界，转化为带有身份信息的数字资产。</p>`;
   const start=body.querySelector('.registry-segment'),status=body.querySelector('.registry-status');
   const tasks=body.querySelector('.registry-tasks'),identity=body.querySelector('.registry-identity');
-  const picker=body.querySelector('#registry-object');
   const objects=cityRegistry.objects(bounds), byId=new Map(objects.map(object=>[object.id,object]));
   const category=kind=>kind==='building'?'建筑物':'桥梁';
-  for (const object of objects) picker.add(new Option(category(object.kind)+' · '+object.id,object.id));
-  picker.onchange=()=>{const object=byId.get(picker.value);if(object)registry.select(object);};
   const hasBoth=()=>['building','bridge'].every(kind=>assets.some(asset=>asset.kind===kind));
   let submitted=done&&hasBoth();
 
   function refresh() {
     start.disabled=!ready||segmented||locked;
-    start.textContent=segmented?'单体化完成':'一键单体化';
-    tasks.hidden=!segmented;
-    picker.disabled=!ready;
+    start.hidden=segmented;
     for (const kind of ['building','bridge']) {
       const complete=assets.some(asset=>asset.kind===kind);
       const text=kind==='building'?'楼栋':'桥梁';
-      tasks.querySelector(`[data-registry-task="${kind}"]`).textContent=complete?'✓ '+text+'数字身份证已挂接':(kind==='building'?'①':'②')+' 点击模型中的一'+(kind==='building'?'栋楼':'座桥')+'，填写数字身份证';
+      const task=tasks.querySelector(`[data-registry-task="${kind}"]`);
+      task.toggleAttribute('data-complete',complete);
+      task.textContent=complete?'✓ '+text+'数字身份证已挂接':(kind==='building'?'①':'②')+' 点击模型中的一'+(kind==='building'?'栋楼':'座桥')+'，填写数字身份证';
     }
     body.querySelector('.registry-finished').hidden=!hasBoth();
   }
@@ -62,7 +51,7 @@ function mountRegistryWork({body,city,bounds,controls,checks=[],cameraView,retai
     button.textContent=asset.name;button.title='查看'+asset.name+'的数字身份证';
   }
   function select(object) {
-    selected=object;picker.value=object.id;
+    selected=object;
     const saved=assets.find(asset=>asset.id===object.id);
     identity.hidden=false;
     identity.innerHTML='<h3 id="registry-title">数字身份证</h3><p class="registry-object-id"></p><div class="registry-fields"></div>';
@@ -111,13 +100,12 @@ function mountRegistryWork({body,city,bounds,controls,checks=[],cameraView,retai
       record(object.kind,{persist:false});
       saveRecords(assets);addLabel(valid);showToast();refresh();select(object);
       city.requestFrame();
-      if (hasBoth()&&!submitted) { submitted=true;record('registry',{persist:false});finish(); }
+      if (hasBoth()&&!submitted) { submitted=true;record('registry',{persist:false});finish(object.id); }
     };
   }
   start.onclick=()=>{
     if (start.disabled) return;
     start.disabled=true;start.setAttribute('aria-busy','true');start.textContent='正在识别并切割…';
-    for (const {marker} of checkMarkers) marker.remove();
     status.textContent='正在读取建筑、道路、水系和树木的轮廓…';
     registry.start(()=>{
       if (!body.isConnected) return;
@@ -128,16 +116,6 @@ function mountRegistryWork({body,city,bounds,controls,checks=[],cameraView,retai
   };
   const model=city.mountAlignment({bounds,controls,cameraView,retainedResult,reuseProduct:true,overlays:[layer],
     updateSequence(_,project) {
-      const placed=[];
-      for (const {field,marker} of checkMarkers) {
-        if (!marker.isConnected) continue;
-        const [x,y,visible]=project({x:field.x,y:field.elevation+.14,z:field.z});
-        let shift=0;
-        while (placed.some(([px,py])=>Math.abs(px-x)<71&&Math.abs(py-y+shift)<28)) shift+=29;
-        marker.hidden=!ready||!visible;
-        placed.push([x,y-shift]);marker.style.left=x+'px';marker.style.top=y-shift+'px';
-        marker.style.setProperty('--marker-stem',8+shift+'px');
-      }
       for (const [id,button] of labels) {
         const object=byId.get(id);
         const x=Math.max(bounds.minX+1,Math.min(bounds.maxX-1,object.x));
@@ -150,12 +128,15 @@ function mountRegistryWork({body,city,bounds,controls,checks=[],cameraView,retai
     },
   });
   city.root.append(layer);
-  registry=city.mountRegistry({bounds,onPick:select});
+  registry=city.mountRegistry({bounds,layer,onPick:select});
   for (const asset of assets) addLabel(asset);
   function activate(success) {
     if (!body.isConnected) return;
     ready=!!success;
-    if (ready&&segmented) registry?.enable();
+    if (ready&&segmented) {
+      registry.enable();
+      if (byId.has(initialSelection)) registry.select(byId.get(initialSelection));
+    }
     status.textContent=!ready?'暂时无法打开三维模型，请刷新后重试。':
       hasBoth()?'点击蓝色名称标签，查看对象的数字身份证。':segmented?'请在模型中点击一栋楼和一座桥，为它们挂接属性。':'点击“一键单体化”，识别模型中的独立对象。';
     if (ready&&!objects.some(object=>object.kind==='building')) status.textContent='当前测区未包含楼栋。请在第 1 步扩大测区，再完成楼栋建档。';

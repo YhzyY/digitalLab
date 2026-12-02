@@ -722,7 +722,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
   const project = (point, text, id, step) => ({ point, text, id, step });
   let elapsed = 0, active = {}, markers = [], record = {}, key = '', currentRoute = 'a';
   function configure(v, preview) {
-    const stage = preview ? 20 : v.stage || 0, a = v.answers || [], r = routes[v.route || 'a'], route = v.route || 'a';
+    const stage = preview ? 20 : v.scenario ? 8 : v.stage || 0, a = v.answers || [], r = routes[v.route || 'a'], route = v.route || 'a';
     if (v.aligning) {
       Object.values(groups).forEach(group=>{ group.visible=false; });
       active={};
@@ -781,17 +781,17 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       on('cloud', 7);
       cloud.position.set(a[6] === 'position' ? 3 : 0, 0, a[6] === 'position' ? -4 : 0);
     }
-    if (stage >= 8) {
+    if (stage >= 8 && !v.useRefinedModel) {
       for (const id of ['terrain', 'roads', 'signals', 'buildings', 'landscape', 'river'])
         on(id, 8);
     }
-    const flat = stage === 8 && a[7] === 'ortho';
+    const flat = !v.scenario && stage === 8 && a[7] === 'ortho';
     groups.buildings.scale.y = flat ? .025 : 1;
-    if (stage === 9) {
+    if (stage === 9 && !v.useRefinedModel) {
       on('errors-' + (a[8] || 'plane'), 9);
       mark([ox - 62 * sx, 7, oz + 81 * sz], a[8] === 'height' ? '检查点 · 高程残差' : '检查点 · 平面残差', null, 9);
     }
-    if (stage === 10) {
+    if (stage === 10 && !v.useRefinedModel) {
       on('codes-' + (a[9] || 'transport'), 10);
       mark([-48, 1, 0], 'G-01 · 公园', null, 10);
       mark([-120, 14, 64], 'B-01 · 建筑', null, 10);
@@ -799,7 +799,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       if (a[9] === 'water')
         mark([40, 2, -30], 'H-01 · 河段', null, 10);
     }
-    if (stage >= 10) on('accessible', 10);
+    if (stage >= 10 && !v.useRefinedModel) on('accessible', 10);
     deviceCoords['D-01'] = r.d;
     deviceCoords['C-01'] = r.c;
     for (const [id, p] of Object.entries(deviceCoords)) {
@@ -848,11 +848,13 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       states.position.fromArray(p);
       mark([p[0], 5, p[2]], water ? '水位 ' + v.riverLevel + ' m' : v.trafficCount + ' 辆/分', null, 17);
     }
-    if (preview || (stage >= 18 && a[17] !== 'water'))
+    if (v.scenario?.number >= 15)
+      on('traffic', 15);
+    else if (preview || (stage >= 18 && a[17] !== 'water'))
       on('traffic', 18);
     if (stage >= 18 && !preview) {
-      if (v.draftStep === 18)
-        active.river = 18;
+      if (v.useRefinedModel || v.draftStep === 18)
+        on('river', 18);
       mark([52, 1, -21], v.riverLevel.toFixed(2) + ' m · 河面', null, 18);
     }
     if (stage >= 19 && !preview) {
@@ -869,14 +871,17 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     }
     for (const [id, g] of Object.entries(groups)) {
       g.visible = id in active;
+      if (id.startsWith('assoc-') || id.startsWith('line-') || id==='status' || id==='state' || id==='traffic')
+        g.position.y = v.useRefinedModel ? .29 : 0;
       highlight(g, !!(v.draft && active[id] === v.draftStep && id !== 'drone' && !id.startsWith('flight-')));
     }
     record = { stage, flat, markers, visible: Object.keys(active), deviceCoords };
   }
+  const scenarioScene=createScenarioScene(scene);
   return {
     surveyTrees,
-    update(v, dt, preview, monitorOpen = false) {
-      const sig = JSON.stringify([preview, v.stage, v.answers, v.minute, v.draft, v.draftStep, v.bounds, v.cadBasemap, v.flightSettings, v.aligning]);
+    update(v, dt, preview, monitorOpen = false, pulse = 1) {
+      const sig = JSON.stringify([preview, v.stage, v.scenario?.number, v.answers, v.minute, v.draft, v.draftStep, v.bounds, v.cadBasemap, v.flightSettings, v.aligning, v.useRefinedModel]);
       if (sig !== key) {
         configure(v, preview);
         key = sig;
@@ -901,11 +906,15 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
         fusion.rotation.y = elapsed;
       const level = (!preview && s >= 18) ? (v.riverLevel ?? 2.1) : 2.1, depth = (!preview && s >= 18) ? (v.roadDepth || 0) : 0;
       const waterHeight = active.river ? waterLevel(level, depth, elapsed) : 0;
-      const count = (active.traffic || monitorOpen) ? Math.min(maxCars, preview ? 48 : Math.max(0, Math.round(v.trafficCount ?? 24))) : 0;
+      const count = active.traffic === 15 ? maxCars
+        : (active.traffic || monitorOpen) ? Math.min(maxCars, preview ? 48 : Math.max(0, Math.round(v.trafficCount ?? 24))) : 0;
       const first = count ? drive(count, preview ? 34 : (v.speed ?? 34), dt) : '';
-      return { ...record, first, waterHeight, count, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(active.river || active.drone || active.streams || active.traffic) };
+      const scenarioMarkers=scenarioScene.update(v.scenario,elapsed,pulse);
+      return { ...record, markers:v.scenario?scenarioMarkers:record.markers, first, waterHeight, count, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(v.scenario || active.river || active.drone || active.streams || active.traffic) };
     },
     devicePoint(id) { return Object.hasOwn(deviceCoords, id) ? groups[id].position.toArray() : null; },
+    drawDetections:scenarioScene.drawDetections,
+    pickStation:scenarioScene.pickStation,
     monitorTraffic(show) { groups.traffic.visible = show || !!active.traffic; },
     cameraPose() {
       const p = groups['C-01'].position;
