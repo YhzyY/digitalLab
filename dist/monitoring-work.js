@@ -546,28 +546,32 @@ globalThis.monitoringWork=(()=>{
       ui.focusStation(fireSite.id,'locate');
       const pending=['region','window','trace'].filter(id=>!ui.completed.has(id));
       pending.forEach((id,i)=>ui.record(id,{persist:i===pending.length-1}));
-      detail.hidden=false;ui.showFirePhase('detail');
+      sync();
+      heading.focus({preventScroll:true});
     });
     inspect.className='fire-action';
     const detail=el(main,'section',undefined,'fire-detail');
     detail.hidden=true;
-    el(detail,'h3',fireSite.place+' · 最近 5 分钟');
+    const heading=el(detail,'h3',fireSite.place+' · 最近 5 分钟');
+    heading.tabIndex=-1;
     el(detail,'small',fireSite.device+' · '+fireSite.room+' · 每分钟采样一次');
     const t=table(detail,['采样时刻','温度','烟雾指数'],model.fireReadings.map(r=>[r.time,r.temperature+' ℃',r.smokeIndex]));
-    t.tBodies[0].lastElementChild.className='fire-trigger';
+    for(const row of Array.from(t.tBodies[0].rows).slice(-2))row.classList.add('fire-trigger');
     el(detail,'p','烟雾指数为 0–100 的仿真相对值。最近一次温度超过 60 ℃，同一设备检出烟雾，触发疑似火情。');
     const send=button(detail,'联系消防并发送详情',()=>{
       if(send.disabled)return;
       send.disabled=true;ui.dispatchFire();sync();
+      ui.map.scrollIntoView({block:'nearest'});
     });
     send.className='fire-action';
-    const status=el(detail,'output',undefined,'fire-dispatch-status');
+    const status=el(ui.map,'output',undefined,'fire-dispatch-status');
     status.setAttribute('aria-live','polite');
     el(detail,'small','模拟调度 · 发送楼栋位置、设备编号和五条观测记录。');
     function sync(){
       if(!main.isConnected)return;
       const start=ui.dispatchTime();
       const reviewed=ui.completed.has('trace')||Boolean(start)||ui.done;
+      inspect.hidden=reviewed;
       inspect.disabled=reviewed||ui.locked;
       detail.hidden=!reviewed;
       send.disabled=Boolean(start)||ui.locked;
@@ -590,7 +594,7 @@ globalThis.monitoringWork=(()=>{
     }
     if(!inspect.disabled){
       inspect.hidden=true;
-      setTimeout(()=>{if(main.isConnected)inspect.hidden=false;},500);
+      setTimeout(()=>{if(main.isConnected&&!inspect.disabled)inspect.hidden=false;},500);
     }
   }
   function traffic(ui){
@@ -761,7 +765,7 @@ globalThis.monitoringWork=(()=>{
       if(number===20&&ui.report())button(main,'查看数字孪生工程师认证报告',()=>certificate(ui)).dataset.certificate='';
       else table(main,['观测项','操作记录'],ui.model.evidence(number,[...kit.completed]));
     }else operations[number-11](ui);
-    if(model.rubric[number]){
+    if(number!==17&&model.rubric[number]){
       const rubric=el(main,'details');rubric.dataset.scoreStep=String(number);el(rubric,'summary','评分依据 · '+model.weights[number-1]+' 分');
       table(rubric,['考核点','分值'],model.rubric[number].map(([,label,points])=>[label,points]));
     }

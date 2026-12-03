@@ -161,7 +161,11 @@
 .obs-work .fire-action:disabled {cursor:default;opacity:.68}
 .fire-trigger {color:#8c2422;background:#fff0ea;font-weight:650}
 .fire-detail>small {color:#52645e;line-height:1.5}
-.fire-dispatch-status:not([hidden]) {display:block;padding:8px 10px;border-left:3px solid #b55239;background:#fcf2e9;color:#7b3021;font-weight:650}
+.fire-dispatch-status:not([hidden]) {
+  position:absolute;z-index:5;top:10px;left:50%;transform:translateX(-50%);pointer-events:none;
+  width:min(280px,calc(100% - 32px));padding:9px 14px;border:1px solid #d8a898;border-radius:8px;
+  background:#fff7f2;color:#7b3021;box-shadow:0 2px 8px #39201526;text-align:center;font-weight:700;
+}
 @media (prefers-reduced-motion:reduce){
   .map.fire-alert-frame {animation:none;box-shadow:0 0 0 3px #c4544d}
 }
