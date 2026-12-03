@@ -12,18 +12,26 @@
 
 查看已完成的早期步骤可以回看当时的城市状态。应用更改后的前序配置时，会提示重新执行受影响的后续步骤。模块、步骤、草稿及已应用配置保存在本机浏览器。首页可在确认后从空场景重做。
 
-## 本地原型与正式接入
+## 实验空间正式接入
 
-街区、观测和视频轨迹均为虚拟教学样例。直接打开 HTML 时使用浏览器本机进度。测试实验空间接口时，用 Node.js 20 或更新版本在项目目录启动本地服务，无需安装依赖：
+本课程 APPID 为 `110582`，后端访问 `https://www.ilab-x.com/open/api/v2/`。学生从实验空间点击“我要做实验”，根路径和 `/entry` 均支持带 ticket 进入。服务端换票成功后设置站内会话并跳转到干净的首页地址。学生按实验空间账号恢复进度，第 20 步完成后可以回传成绩、查询结果、上传不超过 5 MiB 的 PDF。正式网页要求有效会话。
 
-```sh
-node local-server.cjs
-```
+### 在已有 Cloudflare Pages 项目发布
 
-首页为 `http://127.0.0.1:4173/`。进入 [实验空间测试对接页面](https://shenbao.ilab-x.com/declare/wiki/v2#2-1)，按页面说明登录公开测试账号，从公测课程页点击「我要做实验」，将跳转地址填写为 `http://127.0.0.1:4173/entry`。在运行本地服务的电脑浏览器打开实验空间产生的带 `ticket` 链接，网页会自动识别学生并恢复本地服务记录。
+1. 在项目根目录运行 `node scripts/build-pages.cjs`。产物 `dist/` 包含网页、资源和单文件 `_worker.js`。无需安装构建依赖。
+2. 在 Cloudflare 控制台创建 D1 数据库（例如 `digitalcity-ilab`）。打开该库的 Console，执行 [schema.sql](cloudflare/schema.sql) 中的建表语句。可逐条执行。
+3. 打开 **Workers & Pages → digitalcity-ideal → Settings → Bindings**，在 Production 添加 D1 database 绑定，变量名为 `DB`，选择上一步的数据库。
+4. 正式 APPID、接口地址和本课程密钥已随服务端代码提供，使用这份项目可直接完成服务器配置。轮换密钥时可更新服务端配置，或通过 Production Secret `ILAB_SECRET` 覆盖。可选变量 `ILAB_TITLE` 用于指定回传的课程名称。
+5. 在 Production 的 **Runtime / Compatibility** 设置支持 Node.js 的兼容日期及标志，例如兼容日期 `2025-09-01` 并开启 `nodejs_compat`。Worker 使用内建 `node:crypto` 生成接口要求的 MD5 签名。
+6. 在同一 Pages 项目创建新的生产部署。Direct Upload 项目上传整个 `dist/` 的内容，确保 `index.html` 和 `_worker.js` 位于上传根目录。Git 集成项目设置构建命令 `node scripts/build-pages.cjs`，输出目录 `dist`。数据库绑定配置后重新部署。
+7. 无痕打开 `https://digitalcity-ideal.pages.dev/api/ilab/session` 应收到 HTTP 200 和 `{"connected":false,"attempt":null}`。从正式课程新点击“我要做实验”，带票据的请求应返回 303，跳转到首页后会话中的 `connected` 为 true。保存一个步骤后重新进入，同一学生应恢复相同的 `originId` 和进度。完成真实实验后，按该 `originId` 在实验空间查询成绩，再核对 PDF 上传回执。
 
-完成第 20 步后，可提交成绩、查询回传结果，以及在成绩成功后上传 PDF 报告。成绩默认用于联调，按项目考核表赋分，共 100 分，第 17–20 步分别为 4、4、4、10 分，合理用时暂设 60 秒。规则判定与合成轨迹按零次 AI 调用回传。报告最多 5 MB，当前页面仍提供 JSON 导出。
+接口规范见[实验空间正式接入](https://www.ilab-x.com/wiki/v2#2-2)、[换票](https://www.ilab-x.com/wiki/v2#5)和[成绩回传](https://www.ilab-x.com/wiki/v2#6)。线上错误提示区分票据过期、签名不匹配和站内接口异常。学生浏览器只接收站内会话。完整项目源码和发布包中的 Worker 包含课程密钥，供能管理该课程的人员交接。对外提供学生访问网址，发布时使用 Pages 的 Worker 部署方式。
 
-本地服务默认使用官方公开测试配置。自定义对接时同时设置 `ILAB_API_BASE`、`ILAB_APPID`、`ILAB_SECRET`，按需设置 `ILAB_TITLE`。可用 `PORT` 更换监听端口，用 `ILAB_STATE_FILE` 指定状态文件。macOS 默认将进度和接口凭证持久化到 `~/Library/Application Support/digital-city-ilab/state.json`。运行 `node --test scripts/*.test.cjs` 可验证签名、请求参数和提交结构。
+### 本机运行
+
+直接打开 HTML 可以使用本机演示进度。在任意安装 Node.js 20 或更新版本的电脑上，进入项目目录执行 `node local-server.cjs` 即可运行带正式配置的本地服务，无需安装依赖。本地入口为 `http://127.0.0.1:4173/entry`，仅供同一台电脑使用。可通过 `PORT` 和 `ILAB_STATE_FILE` 调整端口和本地数据文件。
+
+运行 `node --test scripts/*.test.cjs` 验证课程操作、签名与回传结构。Node.js 22.13 或更新版本可另运行 `node --test scripts/pages.test.mjs`，用 SQLite 和模拟的实验空间响应验证部署包内的 Worker。
 
 街区由 city-simulation.js 生成，city-view.js 负责渲染、相机和设备取景。Three.js 的许可见 [MIT 许可](assets/vendor/THREE-LICENSE.txt)。

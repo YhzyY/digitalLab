@@ -35,6 +35,7 @@ function appendChoice(parent, label, options) {
 
 async function ilabRequest(path, options) {
   const response = await fetch('/api/ilab/' + path, options);
+  if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error('实验接口未返回 JSON，请联系课程管理员检查 Pages 服务。');
   const data = await response.json();
   if (!response.ok) {
     if (data.attempt?.originId === remote?.originId && data.attempt?.submission) remote = data.attempt;
@@ -49,7 +50,7 @@ function savePending() {
 }
 
 function syncLabel() {
-  if (remote) return syncError || (pending.length ? '正在保存本地服务进度' : '已保存到本地服务');
+  if (remote) return syncError || (pending.length ? '正在保存实验进度' : '实验进度已保存');
   return saved ? '本机自动保存' : '浏览器未能保存进度';
 }
 
@@ -181,7 +182,7 @@ function renderHome() {
     <section class="hero"><div class="hero-copy"><h1>数字孪生城市<br>虚拟仿真实验</h1>
     <p>从航拍底图圈定测区，重建滨水街区，接入温度、水位与视频观测，在三个业务场景中研判并复验。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
     <figure class="hero-preview"><img src="assets/city.webp" width="1360" height="870" alt="带建筑纹理、绿化和道路标线的教学街区俯视图"><figcaption>搭建完成后的样例街区</figcaption></figure></section>
-    <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，进度保存在本地服务' : '同一浏览器自动恢复实验进度'}</p>
+    <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '同一浏览器自动恢复实验进度'}</p>
     ${session.answers.length ? '<button type="button" id="restart">从空场景重做</button>' : ''}</div></div>
     <div class="cards">${modules.map(module => {
       const count = countComplete(module), total = module.end - module.start + 1;
@@ -782,8 +783,16 @@ function render(message,{keepReconstruction=false,registrySelection}={}) {
 async function start() {
   const query = new URLSearchParams(location.search);
   const token = query.get('token');
+  const local = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if (location.protocol !== 'file:') {
-    const connected = await ilabRequest('session').catch(() => null);
+    let connected;
+    try { connected = await ilabRequest('session'); }
+    catch (error) {
+      if (!local || query.has('ticket')) {
+        root.textContent = error.message;
+        return;
+      }
+    }
     if (connected?.attempt) {
       remote = connected.attempt;
       storageKey = 'city-ilab:pending:' + remote.originId;
@@ -795,8 +804,8 @@ async function start() {
       window.addEventListener('online', () => void flush());
     }
   }
-  if (query.has('ticket') && !remote) {
-    root.textContent = '请启动 Node.js 本地服务，再从实验空间进入。';
+  if ((query.has('ticket') || !local) && !remote) {
+    root.textContent = '请在实验空间打开本课程，点击“我要做实验”进入。';
     return;
   }
   if (!remote) {

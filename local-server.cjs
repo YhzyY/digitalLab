@@ -5,7 +5,7 @@ const { createReadStream, statSync, readFileSync, writeFileSync, mkdirSync, rena
 const { pipeline } = require('node:stream/promises');
 const { homedir, platform } = require('node:os');
 const path = require('node:path');
-const { LabError, createClient, createAttempt, currentAttempt, saveProgress, buildResult } = require('./scripts/ilab.cjs');
+const { LabError, productionClient, createAttempt, currentAttempt, summary, progressOperation, courseOperations } = require('./scripts/ilab.cjs');
 
 const cookie = 'city_ilab';
 const sessionSeconds = 7 * 24 * 3600;
@@ -78,15 +78,6 @@ function cookies(req) {
   return raw ? digest(raw) : null;
 }
 
-function summary(attempt) {
-  const { draft, originId, submission, report } = attempt;
-  return {
-    draft, originId, curriculumVersion: attempt.curriculumVersion, revision: attempt.revision || 0,
-    submission: submission ? { status: submission.status, receipt: submission.receipt } : null,
-    report: report ? { receipt: report.receipt } : null,
-  };
-}
-
 function createApp({ client, stateFile = defaultStateFile(), title = process.env.ILAB_TITLE }) {
   const store = createStore(stateFile);
   const locks = new Map();
@@ -129,101 +120,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
     res.end();
   }
 
-  async function refresh(student) {
-    const credentials = student.credentials;
-    if (credentials.count >= 2) throw new LabError('凭证已过期，请从实验空间重新进入。', 401);
-    let response;
-    try { response = await client.refresh(credentials.original); }
-    catch (error) {
-      if ([3, 4, 5].includes(error.code)) throw new LabError('凭证已过期，请从实验空间重新进入。', 401, error.code);
-      throw error;
-    }
-    credentials.current = response.access_token;
-    credentials.expiresAt = response.expires_time;
-    credentials.count++;
-    store.save();
-  }
-
-  async function withToken(student, expiryCode, invoke) {
-    const credentials = student.credentials;
-    let renewed = false;
-    if (credentials.expiresAt <= Date.now()) {
-      await refresh(student);
-      renewed = true;
-    }
-    try { return await invoke(credentials.current); }
-    catch (error) {
-      if (renewed || error.code !== expiryCode) throw error;
-      await refresh(student);
-      return invoke(credentials.current);
-    }
-  }
-
-  function lookup(student, attempt) {
-    return withToken(student, 3, async token => {
-      const { data } = await client.query(token, attempt.originId);
-      return data.find(row => row.originId === attempt.originId && row.username === student.username) || null;
-    });
-  }
-
-  function markSubmitted(attempt, receipt) {
-    attempt.submission.status = 'complete';
-    attempt.submission.receipt = receipt || attempt.originId;
-    store.save();
-  }
-
-  async function reconcile(student, attempt) {
-    const existing = await lookup(student, attempt);
-    if (!existing || Number(existing.status) !== 1) return false;
-    if (Number(existing.score) !== attempt.submission.payload.score ||
-        existing.steps?.length !== attempt.submission.payload.steps.length) {
-      throw new LabError('实验空间已有同编号记录，内容与本站提交不符，请核对。', 409);
-    }
-    markSubmitted(attempt, existing.id);
-    return true;
-  }
-
-  async function submit(student, attempt) {
-    if (attempt.submission?.status === 'complete') return;
-    if (!attempt.submission) {
-      attempt.submission = { status: 'ready', payload: buildResult(attempt, student.username, client.appid, title) };
-      store.save();
-    }
-    if (attempt.submission.status === 'sending' && await reconcile(student, attempt)) return;
-    attempt.submission.status = 'sending';
-    store.save();
-    try {
-      const reply = await withToken(student, 2, token => client.upload(token, attempt.submission.payload));
-      markSubmitted(attempt, reply.id);
-    } catch (error) {
-      if (error.code === 15) {
-        if (await reconcile(student, attempt)) return;
-      } else if (error.code != null) {
-        attempt.submission.status = 'ready';
-        store.save();
-      }
-      throw error;
-    }
-  }
-
-  async function uploadReport(req, student, attempt, url) {
-    if (attempt.submission?.status !== 'complete') throw new LabError('请先回传成绩，再上传实验报告。', 409);
-    if (attempt.report) return;
-    const filename = url.searchParams.get('filename');
-    if (!filename || filename.length > 150 || /[\\/\u0000-\u001f]/.test(filename) || !/\.pdf$/i.test(filename)) {
-      throw new LabError('请选择 PDF 实验报告。');
-    }
-    const bytes = await readBody(req, fileLimit);
-    if (bytes.subarray(0, 5).toString() !== '%PDF-') throw new LabError('请选择有效的 PDF 实验报告。');
-    try {
-      const uploaded = await withToken(student, 3, token => client.attach(token, attempt.originId, filename, bytes));
-      attempt.report = { receipt: uploaded.id || attempt.originId };
-    } catch (error) {
-      if (error.code !== 6 || !(await lookup(student, attempt))?.attachment) throw error;
-      attempt.report = { receipt: attempt.originId };
-    }
-    store.save();
-  }
+  const { lookup, submit, uploadReport } = courseOperations(client, title, () => store.save());
 
   async function handleApi(req, res, url) {
     const student = studentFor(req);
@@ -249,22 +146,14 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
       switch (url.pathname) {
         case '/api/ilab/progress': {
           const data = await readJson(req);
-          if (typeof data?.operationId !== 'string' || !/^[a-f0-9-]{36}$/.test(data.operationId)) {
-            throw new LabError('缺少有效的保存操作编号。');
-          }
-          if (data.operationId === attempt.lastOperation) break;
-          if (data?.revision !== (attempt.revision || 0)) throw new LabError('另一页面已保存进度，请刷新后继续。', 409);
-          saveProgress(attempt, data);
-          attempt.revision = (attempt.revision || 0) + 1;
-          attempt.lastOperation = data.operationId;
-          store.save();
+          if (progressOperation(attempt, data)) store.save();
           break;
         }
         case '/api/ilab/submit':
           await submit(student, attempt);
           break;
         case '/api/ilab/report':
-          await uploadReport(req, student, attempt, url);
+          await uploadReport(student, attempt, url.searchParams.get('filename'), () => readBody(req, fileLimit));
           break;
         case '/api/ilab/restart':
           if (attempt.submission && attempt.submission.status !== 'complete') {
@@ -339,16 +228,8 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
 }
 
 if (require.main === module) {
-  const { ILAB_API_BASE, ILAB_APPID, ILAB_SECRET, ILAB_STATE_FILE } = process.env;
-  if ([ILAB_API_BASE, ILAB_APPID, ILAB_SECRET].some(Boolean) && ![ILAB_API_BASE, ILAB_APPID, ILAB_SECRET].every(Boolean)) {
-    throw new Error('自定义接口地址时，请同时填写 ILAB_API_BASE、ILAB_APPID、ILAB_SECRET。');
-  }
-  // Public credentials published on the official “测试对接” page.
-  const client = createClient({
-    base: ILAB_API_BASE || 'http://39.105.173.29',
-    appid: ILAB_APPID || '10000',
-    secret: ILAB_SECRET || 'DDO7jw9TAZlLwRLRKSpBWXIlYZe9PKaD5Wc1S5ZQ0U8=',
-  });
+  const { ILAB_SECRET, ILAB_STATE_FILE } = process.env;
+  const client = productionClient(ILAB_SECRET);
   const port = Number(process.env.PORT || 4173);
   const app = createApp({ client, stateFile: ILAB_STATE_FILE });
   app.on('error', error => {
@@ -358,7 +239,7 @@ if (require.main === module) {
   app.listen(port, '127.0.0.1', () => {
     console.log('实验首页 http://127.0.0.1:' + app.address().port);
     console.log('实验空间跳转地址 http://127.0.0.1:' + app.address().port + '/entry');
-    console.log(ILAB_API_BASE ? '使用自定义接口配置。' : '使用实验空间官方公开测试配置。');
+    console.log('已配置实验空间正式课程 110582。');
   });
 }
 module.exports = { createApp };
