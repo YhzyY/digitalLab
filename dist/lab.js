@@ -182,7 +182,7 @@ function renderHome() {
     <section class="hero"><div class="hero-copy"><h1>数字孪生城市<br>虚拟仿真实验</h1>
     <p>从航拍底图圈定测区，重建滨水街区，接入温度、水位与视频观测，在三个业务场景中研判并复验。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
     <figure class="hero-preview"><img src="assets/city.webp" width="1360" height="870" alt="带建筑纹理、绿化和道路标线的教学街区俯视图"><figcaption>搭建完成后的样例街区</figcaption></figure></section>
-    <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '同一浏览器自动恢复实验进度'}</p>
+    <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '本校实验 · 同一浏览器自动恢复进度'}</p>
     ${session.answers.length ? '<button type="button" id="restart">从空场景重做</button>' : ''}</div></div>
     <div class="cards">${modules.map(module => {
       const count = countComplete(module), total = module.end - module.start + 1;
@@ -202,6 +202,7 @@ function renderHome() {
         if (!await flush()) throw new Error(syncError);
         const { attempt } = await ilabRequest('restart?originId=' + remote.originId, { method: 'POST' });
         remote = attempt;
+        history.replaceState({ilabOriginId:remote.originId}, '');
         storageKey = 'city-ilab:pending:' + attempt.originId;
         ilabMessage = '';
       } catch (error) { alert(error.message); return; }
@@ -783,18 +784,27 @@ function render(message,{keepReconstruction=false,registrySelection}={}) {
 async function start() {
   const query = new URLSearchParams(location.search);
   const token = query.get('token');
-  const local = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  if (location.protocol !== 'file:') {
-    let connected;
-    try { connected = await ilabRequest('session'); }
-    catch (error) {
-      if (!local || query.has('ticket')) {
-        root.textContent = error.message;
+  if (query.has('ticket')) {
+    // A Pages entry should consume the ticket before serving HTML.
+    if (location.protocol !== 'file:' && location.pathname !== '/entry') {
+      location.replace('/entry' + location.search + location.hash);
+    } else {
+      root.textContent = '实验空间入口未能处理入场票据，请联系课程管理员检查入口服务。';
+    }
+    return;
+  }
+  const fromPlatform = query.get('entry') === 'ilab' || Boolean(history.state?.ilabOriginId);
+  if (fromPlatform) {
+    try {
+      const connected = await ilabRequest('session');
+      if (!connected?.connected || !connected.attempt ||
+          (history.state?.ilabOriginId && history.state.ilabOriginId !== connected.attempt.originId)) {
+        root.textContent = '本次实验空间会话已失效，请从课程页面重新进入。';
         return;
       }
-    }
-    if (connected?.attempt) {
       remote = connected.attempt;
+      // Bind reloads to this history entry, never to other visits in the same browser.
+      history.replaceState({ilabOriginId:remote.originId}, '', location.pathname + location.hash);
       storageKey = 'city-ilab:pending:' + remote.originId;
       try {
         const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
@@ -802,13 +812,11 @@ async function start() {
       } catch { /* 以服务端记录恢复。 */ }
       session = cityExperiment.migrateProgress(pending.at(-1)?.draft || remote.draft);
       window.addEventListener('online', () => void flush());
+    } catch (error) {
+      root.textContent = error.message;
+      return;
     }
-  }
-  if ((query.has('ticket') || !local) && !remote) {
-    root.textContent = '请在实验空间打开本课程，点击“我要做实验”进入。';
-    return;
-  }
-  if (!remote) {
+  } else {
     let identity = query.get('demo') === '1' ? 'demo' : '';
     if (token) {
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
@@ -825,6 +833,7 @@ async function start() {
     restore('city-lab:survey-v1:' + (identity || 'demo'));
   }
   window.addEventListener('hashchange', () => {
+    if (remote) history.replaceState({ilabOriginId:remote.originId}, '');
     render();
     if (location.hash !== '#modules') window.scrollTo(0, 0);
   });

@@ -76,18 +76,21 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   const entry = async (ticket, path = '/') => {
     const response = await get(path + '?' + new URLSearchParams({ticket,token:'legacy'}));
     assert.equal(response.status,303);
-    assert.equal(response.headers.get('Location'),'/');
+    assert.equal(response.headers.get('Location'),'/?entry=ilab');
     assert.match(response.headers.get('Set-Cookie'), /HttpOnly; Secure/);
     return response.headers.get('Set-Cookie').split(';')[0];
   };
   const session = async cookie => (await get('/api/ilab/session',cookie)).json();
+  assert.equal((await get('/entry')).headers.get('Location'),'/');
+  assert.equal(await (await worker.fetch(new Request(site+'/'),{ASSETS:env.ASSETS})).text(),'static');
   assert.deepEqual(await session(null),{connected:false,attempt:null});
   assert.equal(await (await get('/assets/a.js')).text(),'static');
   assert.equal((await get('/?ticket=expired')).status,401);
   assert.equal((await get('/entry?ticket=a&ticket=b')).status,400);
   assert.equal((await get('/api/ilab/unknown')).status,404);
-  const anonymous = await worker.fetch(new Request(site+'/api/ilab/session'),{DB:env.DB});
-  assert.deepEqual(await anonymous.json(), {connected:false,attempt:null});
+  const missingSecret = await worker.fetch(new Request(site+'/?ticket=A'),{DB:env.DB});
+  assert.equal(missingSecret.status,503);
+  assert.match(await missingSecret.text(), /ILAB_SECRET/);
   assert.equal((await get('/_worker.js')).status,404);
   const missing = await worker.fetch(new Request(site+'/api/ilab/session'),{});
   assert.equal(missing.status,503);

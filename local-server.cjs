@@ -83,6 +83,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
   const locks = new Map();
   const { state } = store;
   function studentFor(req) {
+    if (!client) return null;
     const session = state.sessions[cookies(req)];
     return session && session.expiresAt > Date.now() && state.students[session.studentKey];
   }
@@ -100,6 +101,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
     if (!ticket || url.searchParams.getAll('ticket').length !== 1 || ticket.length > 4096) {
       throw new LabError('请从实验空间的「我要做实验」重新进入。');
     }
+    if (!client) throw new LabError('本地实验空间对接需要设置 ILAB_SECRET。', 503);
     const auth = await client.exchange(ticket);
     const key = client.appid + ':' + auth.un;
     const student = state.students[key] ||= { key, username: auth.un, attempts: [] };
@@ -114,7 +116,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
     state.sessions[digest(token)] = { studentKey: key, expiresAt: Date.now() + sessionSeconds * 1000 };
     store.save();
     res.writeHead(303, {
-      Location: '/', 'Cache-Control': 'no-store',
+      Location: '/?entry=ilab', 'Cache-Control': 'no-store',
       'Set-Cookie': cookie + '=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + sessionSeconds,
     });
     res.end();
@@ -178,7 +180,11 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
       url = new URL(req.url, 'http://' + req.headers.host);
       if (url.host !== req.headers.host) throw new LabError('请通过本机地址访问。', 403);
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-      if (req.method === 'GET' && (url.pathname === '/entry' || url.pathname === '/' && url.searchParams.has('ticket'))) {
+      if (req.method === 'GET' && url.pathname === '/entry' && !url.searchParams.has('ticket')) {
+        res.writeHead(302, { Location: '/' + url.search, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      if (req.method === 'GET' && (url.pathname === '/entry' || url.pathname === '/') && url.searchParams.has('ticket')) {
         return await enter(res, url);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new LabError('请求方式不受支持。', 405);
@@ -229,7 +235,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
 
 if (require.main === module) {
   const { ILAB_SECRET, ILAB_STATE_FILE } = process.env;
-  const client = productionClient(ILAB_SECRET);
+  const client = ILAB_SECRET?.trim() ? productionClient(ILAB_SECRET) : null;
   const port = Number(process.env.PORT || 4173);
   const app = createApp({ client, stateFile: ILAB_STATE_FILE });
   app.on('error', error => {
@@ -239,7 +245,7 @@ if (require.main === module) {
   app.listen(port, '127.0.0.1', () => {
     console.log('实验首页 http://127.0.0.1:' + app.address().port);
     console.log('实验空间跳转地址 http://127.0.0.1:' + app.address().port + '/entry');
-    console.log('已配置实验空间正式课程 110582。');
+    if (client) console.log('已配置实验空间正式课程 110582。');
   });
 }
 module.exports = { createApp };

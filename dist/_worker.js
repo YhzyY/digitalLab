@@ -2100,9 +2100,9 @@ function createIlabCore({ createHash, randomUUID }) {
     };
   }
 
-  // Server-side course configuration, included only in the Node service and Pages Worker.
-  function productionClient(secret = 'Fxhp7DbS27duHUIxKD0Jk89u8ORe/3pviUnmrs9zPZU=') {
-    return createClient({ base: 'https://www.ilab-x.com', appid: '110582', secret });
+  function productionClient(secret) {
+    if (!secret?.trim()) throw new LabError('课程服务缺少 ILAB_SECRET，请联系课程管理员。', 503);
+    return createClient({ base: 'https://www.ilab-x.com', appid: '110582', secret:secret.trim() });
   }
 
   function progressOperation(attempt, data) {
@@ -2249,7 +2249,7 @@ async function enter(db, client, ticket) {
     db.prepare('INSERT INTO ilab_sessions(digest,student_key,expires_at) VALUES(?,?,?)')
       .bind(digest(token), key, now + sessionSeconds * 1000),
   ]);
-  return new Response(null, { status: 303, headers: { ...responseHeaders, Location: '/',
+  return new Response(null, { status: 303, headers: { ...responseHeaders, Location: '/?entry=ilab',
     'Set-Cookie': 'city_ilab=' + token + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + sessionSeconds } });
 }
 
@@ -2367,9 +2367,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.toLowerCase().startsWith('/_worker.js')) return message('找不到资源。', 404);
-    const entry = url.pathname === '/entry' || url.pathname === '/' && url.searchParams.has('ticket');
+    const entry = (url.pathname === '/entry' || url.pathname === '/') && url.searchParams.has('ticket');
     const api = url.pathname.startsWith('/api/');
     try {
+      if (url.pathname === '/entry' && !entry) {
+        return new Response(null, {status:302, headers:{ ...responseHeaders, Location:'/' + url.search }});
+      }
       if (!entry && !api) return await env.ASSETS.fetch(request);
       if (!env.DB) throw new LabError('课程数据库尚未绑定，请联系课程管理员。', 503);
       const client = productionClient(env.ILAB_SECRET);

@@ -290,9 +290,9 @@ function createIlabCore({ createHash, randomUUID }) {
     };
   }
 
-  // Server-side course configuration, included only in the Node service and Pages Worker.
-  function productionClient(secret = 'Fxhp7DbS27duHUIxKD0Jk89u8ORe/3pviUnmrs9zPZU=') {
-    return createClient({ base: 'https://www.ilab-x.com', appid: '110582', secret });
+  function productionClient(secret) {
+    if (!secret?.trim()) throw new LabError('课程服务缺少 ILAB_SECRET，请联系课程管理员。', 503);
+    return createClient({ base: 'https://www.ilab-x.com', appid: '110582', secret:secret.trim() });
   }
 
   function progressOperation(attempt, data) {
