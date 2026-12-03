@@ -37,6 +37,9 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   const env = { DB:binding(db), ILAB_SECRET:secret, ASSETS:{fetch:() => new Response('static')} };
   let submitted, uploads = 0, attached = false, refreshes = 0;
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    // Workers using the project's compatibility date reject 'error' before issuing a request.
+    if (opts.redirect === 'error') throw new TypeError('Invalid redirect value');
+    assert.equal(opts.redirect, 'manual');
     assert.equal(url.origin, 'https://www.ilab-x.com');
     const path = url.pathname.slice('/open/api/v2/'.length);
     const params = url.searchParams;
@@ -46,6 +49,7 @@ test('production entry, private progress, resume, refresh, submit reconciliation
       assert.equal(params.get('appid'), '110582');
       assert.equal(params.get('signature'), signature(ticket));
       if (ticket === 'expired') return Response.json({code:3});
+      if (ticket === 'moved') return Response.redirect('https://example.invalid/', 302);
       return Response.json({code:0, un:ticket.startsWith('B')?'bob':'alice', access_token:'original+/=', expires_time:Date.now()-1});
     }
     if (path === 'token/refresh') {
@@ -86,6 +90,9 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   assert.deepEqual(await session(null),{connected:false,attempt:null});
   assert.equal(await (await get('/assets/a.js')).text(),'static');
   assert.equal((await get('/?ticket=expired')).status,401);
+  const moved = await get('/?ticket=moved');
+  assert.equal(moved.status,502);
+  assert.match(await moved.text(), /重定向.*302/);
   assert.equal((await get('/entry?ticket=a&ticket=b')).status,400);
   assert.equal((await get('/api/ilab/unknown')).status,404);
   const missingSecret = await worker.fetch(new Request(site+'/?ticket=A'),{DB:env.DB});

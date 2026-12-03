@@ -21,9 +21,13 @@ function createIlabCore({ createHash, randomUUID }) {
       url.search = new URLSearchParams(fields);
       let response;
       try {
-        response = await send(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(12000), ...options });
-      } catch {
+        response = await send(url, { method: 'GET', ...options, redirect: 'manual', signal: AbortSignal.timeout(12000) });
+      } catch (error) {
+        if (error.name === 'TimeoutError') throw new LabError('连接实验空间超时，请从课程页面重新进入。', 504);
         throw new LabError('暂时无法连接实验空间，请稍后重试。', 502);
+      }
+      if (response.status >= 300 && response.status < 400) {
+        throw new LabError('实验空间接口返回重定向（HTTP ' + response.status + '），请联系课程管理员。', 502);
       }
       const object = await response.json().catch(() => null);
       if (!response.ok || !object || typeof object !== 'object') {
