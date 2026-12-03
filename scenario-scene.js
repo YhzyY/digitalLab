@@ -12,6 +12,7 @@ globalThis.createScenarioScene=function(scene){
     mesh.position.set(x,y,z);parent.add(mesh);return mesh;
   }
   const [fx,fy,fz]=fire.anchor,roof=citySurveyMap.buildingAt(fx,fz);
+  const response=createFireScene(root,fire,roof);
   const building=box(root,0xeb272d,fx,fy+.14,fz,roof.w+.12,.28,roof.d+.12,.7);
   const [cx,cy,cz]=camera.anchor;
   const road=box(root,0xc83134,cx-3,cy+.12,cz,15,.12,7,.8);
@@ -118,49 +119,41 @@ globalThis.createScenarioScene=function(scene){
       p.x>=bounds.minX&&p.x<=bounds.maxX&&p.z>=bounds.minZ&&p.z<=bounds.maxZ);
     return hit?.object.userData.pick;
   }
-  const traffic=cityScenarios.vehicles.map((sample,index)=>{
-    const car=new T.Group();root.add(car);
-    box(car,[0xc39769,0x739bb8,0xefeee4][index],0,.65,0,4.2,.85,1.85);
-    box(car,0x526973,-.15,1.38,0,2.1,.65,1.65);
-    for(const x of [-1.3,1.3])for(const z of [-.9,.9])box(car,0x253137,x,.37,z,.7,.6,.22);
-    return {car,sample};
-  });
-  const corners=[-2.25,2.25].flatMap(x=>[0,1.85].flatMap(y=>[-1.05,1.05].map(z=>new T.Vector3(x,y,z))));
+  const corners=[-1.85,1.85].flatMap(x=>[0,1.59].flatMap(y=>[-.93,.93].map(z=>new T.Vector3(x,y,z))));
   const projected=new T.Vector3();
-  function drawDetections(context,camera,width,height){
+  function drawDetections(context,camera,width,height,cars){
     context.save();context.lineWidth=2;context.font='bold 11px sans-serif';
-    for(const {car,sample} of traffic){
+    for(const car of cars){
+      if(Math.abs(car.z-cz)>8||car.x<cx-10||car.x>cx+76)continue;
       const xs=[],ys=[];
       for(const corner of corners){
-        projected.copy(corner).add(car.position).project(camera);
+        projected.set(car.x+corner.x*car.dx-corner.z*car.dz,car.renderY+corner.y,
+          car.z+corner.x*car.dz+corner.z*car.dx).project(camera);
         if(projected.z< -1 || projected.z>1)continue;
         xs.push((projected.x+1)*width/2);ys.push((1-projected.y)*height/2);
       }
       const left=Math.min(...xs),top=Math.min(...ys),right=Math.max(...xs),bottom=Math.max(...ys);
       if(!xs.length||right<0||left>width||bottom<0||top>height)continue;
       context.strokeStyle='#6cff8a';context.strokeRect(left,top,right-left,bottom-top);
-      const caption=sample.plate+' · '+sample.speed+' km/h';
+      const caption=car.plate+' · '+Math.round(car.speed*3.6)+' km/h';
       const x=Math.max(0,Math.min(width-context.measureText(caption).width-7,left)),y=Math.max(14,top);
       context.fillStyle='#153323';context.fillRect(x,y-14,context.measureText(caption).width+6,14);
       context.fillStyle='#b0ffba';context.fillText(caption,x+3,y-3);
     }
     context.restore();
   }
+  let incidentMoving=false;
   function update(state,time,pulse){
     root.visible=!!state&&state.number!==11;
     marks.length=0;
+    const incident=state?.number===17?state.fireIncident:null;
+    incidentMoving=response.update(incident,Date.now());
     if(!state)return marks;
     const {number,tasks,fireEvent=cityScenarios.fireEvent,floodEvent=cityScenarios.floodEvent}=state;
     if(number===11)return cityInspection.markers(tasks[11]);
-    traffic.forEach(({car,sample},index)=>{
-      car.visible=number>=15;
-      const offset=(time*sample.speed/3.6+index*12)%36;
-      const x=cx-6+offset,z=cz+(index%2?2:-2);
-      car.position.set(x,citySurveyMap.surveySurface(x,z).elevation+.05,z);
-    });
     const has=(n,key)=>number>=n&&tasks[n]?.includes(key);
     const rerun=has(20,'rerun')&&state.retest?cityScenarios.replay(state.retest.id,state.retest.missing):null;
-    const alarm=(number===17||number===20)&&has(17,'alarm')&&rerun?.id!=='A';
+    const alarm=number===20&&has(17,'alarm')&&rerun?.id!=='A';
     road.visible=(number===18||number===20)&&has(18,'congestion')&&(rerun?.id!=='C'||rerun.after==='拥堵');
     water.visible=has(19,'level')&&rerun?.id!=='B';
     building.visible=alarm;
@@ -193,6 +186,7 @@ globalThis.createScenarioScene=function(scene){
       const pickSite=number===12||number===19&&state.choosingBank||number===15&&s===camera;
       let result='';
       if(rerun?.station===id)result='复验 · '+rerun.after;
+      else if(s===fire&&incident&&['detail','notify','respond','treat'].includes(incident.phase))result='疑似火情';
       else if(s===fire&&alarm)result=fireEvent.time+' 火警候选';
       else if(s===camera&&road.visible)result='拥堵';
       else if(s===bank&&water.visible)result=floodEvent.time+' 重度积水';
@@ -203,5 +197,5 @@ globalThis.createScenarioScene=function(scene){
     }
     return marks;
   }
-  return {update,drawDetections,pickStation};
+  return {update,drawDetections,pickStation,get incidentMoving(){return incidentMoving;}};
 };

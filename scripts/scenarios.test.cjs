@@ -229,3 +229,23 @@ test('a new attempt resumes at the first changed activity and retains the old at
     assert.equal(currentAttempt(history),current);
   }
 });
+
+test('the fire drill traces five consecutive minute readings and dispatch follows the visible response phases',()=>{
+  const model=cityScenarios.forStartTime('23:57:28');
+  const rows=model.fireReadings;
+  assert.deepEqual(rows.map(r=>r.time),[2,3,4,5,6].map(model.atMinute));
+  assert.ok(rows.slice(0,2).every(r=>r.temperature<30&&r.smokeIndex===0));
+  for(let i=2;i<rows.length;i++){
+    assert.ok(rows[i].temperature>rows[i-1].temperature);
+    assert.ok(rows[i].smokeIndex>rows[i-1].smokeIndex);
+  }
+  assert.equal(rows.at(-1).temperature,model.fireEvent.temperature);
+  assert.equal(rows.at(-1).time,model.fireEvent.time);
+  assert.deepEqual(model.firePhases.map(phase=>phase.label),['通知消防中','消防已出警','消防处理中','火情已控制','后续清理中']);
+  let time=0;
+  for(const phase of model.firePhases){
+    assert.equal(model.fireResponse(time).id,phase.id);
+    time+=phase.duration;
+  }
+  assert.equal(model.fireResponse(time).id,'finished');
+});

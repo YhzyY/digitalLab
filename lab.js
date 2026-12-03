@@ -127,6 +127,7 @@ function restore(earlierKey) {
     session = {
       stepVersion: 2, streamTime:cityScenarios.validTime(data.streamTime)?data.streamTime:undefined,streamPose:cityExperiment.streamPose(data.streamPose),
       fusionPose:cityExperiment.streamPose(data.fusionPose),fusionJournal:cityScenarios.normalizeFusionJournal(data.fusionJournal),
+      fireDispatchAt:cityScenarios.validDispatch(data.fireDispatchAt)?data.fireDispatchAt:undefined,
       trafficDraft:cityScenarios.forStartTime(data.streamTime).trafficDraft(data.trafficDraft), report:data.report || null, retest:data.retest || null, answers,
       purposes: cityExperiment.purposes.filter(([id]) => Array.isArray(data.purposes) && data.purposes.includes(id)).map(([id]) => id),
       tasks: data.tasks || {}, bounds: data.bounds || null, pendingBounds: data.pendingBounds || null,
@@ -274,7 +275,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   const isDirty = () => done && (chosen !== session.answers[number - 1] || scopePending || flightDirty());
   const scenario = number >= 11 && !blocked;
   const saveAndAdvance = scenario && number <= 16;
-  let pickScenario=()=>{},stationFocus=null,choosingBank=false;
+  let pickScenario=()=>{},stationFocus=null,choosingBank=false,fireIncident=null;
   const initialPose=number===14?session.streamPose:number>=16&&number<=19?session.fusionPose:undefined;
   if(initialPose?.stationId)stationFocus={id:initialPose.stationId,mode:'locate'};
   let onlineCount=null;
@@ -287,7 +288,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     (number !== 1 || Boolean(session.purposes?.length));
   let capturingFlight = false;
   const canApply = () => saveAndAdvance ? done || (!locked && tasksDone())
-    : !(scenario&&done) && !locked && !capturingFlight && Boolean(chosen) && (isFlight || tasksDone());
+    : !(scenario&&done) && (number!==17||fireIncident?.phase==='finished') && !locked && !capturingFlight && Boolean(chosen) && (isFlight || tasksDone());
   const applyText = () => saveAndAdvance ? '保存并进入下一步' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '开始飞行采集' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
   const nextNumber = number + 1;
   const nextModule = modules.find(item => nextNumber >= item.start && nextNumber <= item.end);
@@ -364,7 +365,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     return {
       ...(aligning ? visual(view.slice(0,6).concat(isAlignment?chosen:session.answers[6]),minute,surveyPoints)
         : hasDraft() ? previewVisual(view,[...view.slice(0,number-1),chosen],minute,surveyPoints) : visual(view,minute,surveyPoints)),
-      scenario: scenario ? {number,tasks:session.tasks,retest:session.retest,stationFocus,onlineCount,initialPose,choosingBank,fireEvent:observations.fireEvent,floodEvent:observations.floodEvent} : null,
+      scenario: scenario ? {number,tasks:session.tasks,retest:session.retest,stationFocus,onlineCount,initialPose,choosingBank,fireIncident,fireEvent:observations.fireEvent,floodEvent:observations.floodEvent} : null,
       bounds: displayBounds,
       surveyPoints: isFlight || aligning ? [] : surveyPoints,
       aligning,
@@ -454,6 +455,16 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       focusStation,
       focusedStation:()=>stationFocus?.id,
       chooseBank:active=>{choosingBank=active;drawScene();},
+      dispatchTime:()=>session.fireDispatchAt,
+      dispatchFire(){
+        if(locked||session.fireDispatchAt||!mount.isConnected)return;
+        session.fireDispatchAt=Date.now();save();
+      },
+      showFirePhase(phase){
+        fireIncident={phase,startedAt:session.fireDispatchAt};
+        mount.closest('.map').classList.toggle('fire-alert-frame',['alert','detail','notify','respond','treat'].includes(phase));
+        drawScene();updateApplyState();
+      },
       fusionJournal:()=>session.fusionJournal||[],
       logFusion(action){
         if(locked||done||!mount.isConnected)return;
@@ -697,6 +708,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       session.answers.length = number - 1;
       if(number<13){delete session.streamTime;delete session.streamPose;}
       if(number<16){delete session.fusionJournal;delete session.fusionPose;}
+      if(number<17)delete session.fireDispatchAt;
       if(number<18)delete session.trafficDraft;
       delete session.retest;
       delete session.report;

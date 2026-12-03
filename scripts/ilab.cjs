@@ -236,6 +236,7 @@ function saveProgress(attempt, entry = {}, now = Date.now()) {
     ...(streamTime?{streamTime}:{}),
     ...(streamPose?{streamPose}:{}),
     ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
+    ...(lastAccessible>=17&&cityScenarios.validDispatch(draft.fireDispatchAt)?{fireDispatchAt:draft.fireDispatchAt}:{}),
     ...(trafficDraft?{trafficDraft}:{}),
     ...(lastAccessible>=20&&report?{report}:{}),
     ...(lastAccessible>=20&&cityScenarios.replay(draft.retest?.id,draft.retest?.missing)?{retest:{id:draft.retest.id,missing:draft.retest.missing}}:{}),
@@ -272,6 +273,7 @@ function buildResult(attempt, username, appid, title = '孪生城市多源数据
         ...(number===13&&draft.streamTime?{streamTime:draft.streamTime}:{}),
         ...(number===20 && report ? {report:{...cityScenarios.replay(report.id,report.missing),...report}}:{}),
         ...(number===16 ? {datasets:observations.packages(),fusion:observations.fusionResult(draft.fusionJournal)}:{}),
+        ...(number===17&&draft.fireDispatchAt?{fireDispatchAt:draft.fireDispatchAt,fireReadings:observations.fireReadings}:{}),
         ...(number === 10 ? {objectAssets:draft.objectAssets||[]} : {}),
         ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
     };

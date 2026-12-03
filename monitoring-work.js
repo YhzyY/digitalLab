@@ -540,34 +540,58 @@ globalThis.monitoringWork=(()=>{
     if(ready())showRecords();
   }
   function fire(ui){
-    const model=ui.model;
-    const p=ui.main;el(p,'h3','规则配置器');
-    const {fireEvent}=model;
-    el(p,'p','东岸居民楼一层楼梯间出现异常。请选择这栋楼，检查最近5分钟内同一探测器的温度和烟感是否同时触发。');
-    const area=appendChoice(p,'建筑区域',stations.filter(s=>s.kind==='alarm').map(s=>[s.id,s.place]));
-    const window=appendChoice(p,'时间窗口',[['1','最近1分钟'],['5','最近5分钟'],['15','最近15分钟']]);
-    const hot=check(p,'温度 > 60 ℃'),smoke=check(p,'且同一探测器检出烟雾');
-    const card=el(p,'article',undefined,'obs-event');
-    function event(){
-      card.hidden=false;card.replaceChildren();el(card,'strong','火警候选事件卡片');
-      el(card,'p',fireSite.place+' · '+fireEvent.time+' · 火警候选');
-      button(card,'查看详情与触发记录',()=>{
-        const d=modal(ui,'火警候选事件 · 触发记录');
-        table(d,['来源','触发记录'],model.evidence(17));
-        ui.record('trace');
-      });
+    const {model,main}=ui;
+    const inspect=button(main,'疑似出现火情，请查看详情',()=>{
+      inspect.disabled=true;
+      ui.focusStation(fireSite.id,'locate');
+      const pending=['region','window','trace'].filter(id=>!ui.completed.has(id));
+      pending.forEach((id,i)=>ui.record(id,{persist:i===pending.length-1}));
+      detail.hidden=false;ui.showFirePhase('detail');
+    });
+    inspect.className='fire-action';
+    const detail=el(main,'section',undefined,'fire-detail');
+    detail.hidden=true;
+    el(detail,'h3',fireSite.place+' · 最近 5 分钟');
+    el(detail,'small',fireSite.device+' · '+fireSite.room+' · 每分钟采样一次');
+    const t=table(detail,['采样时刻','温度','烟雾指数'],model.fireReadings.map(r=>[r.time,r.temperature+' ℃',r.smokeIndex]));
+    t.tBodies[0].lastElementChild.className='fire-trigger';
+    el(detail,'p','烟雾指数为 0–100 的仿真相对值。最近一次温度超过 60 ℃，同一设备检出烟雾，触发疑似火情。');
+    const send=button(detail,'联系消防并发送详情',()=>{
+      if(send.disabled)return;
+      send.disabled=true;ui.dispatchFire();sync();
+    });
+    send.className='fire-action';
+    const status=el(detail,'output',undefined,'fire-dispatch-status');
+    status.setAttribute('aria-live','polite');
+    el(detail,'small','模拟调度 · 发送楼栋位置、设备编号和五条观测记录。');
+    function sync(){
+      if(!main.isConnected)return;
+      const start=ui.dispatchTime();
+      const reviewed=ui.completed.has('trace')||Boolean(start)||ui.done;
+      inspect.disabled=reviewed||ui.locked;
+      detail.hidden=!reviewed;
+      send.disabled=Boolean(start)||ui.locked;
+      if(!start){
+        ui.showFirePhase(reviewed?'detail':'alert');
+        status.hidden=true;
+        return;
+      }
+      const state=model.fireResponse(Date.now()-start);
+      ui.showFirePhase(state.id);
+      status.hidden=!state.label;status.textContent=state.label;
+      if(state.id==='finished'){
+        if(!ui.completed.has('alarm'))ui.record('alarm');
+      }else setTimeout(sync,state.remaining+1);
     }
-    function invalidate(){
-      for(const key of ['region','window','alarm','trace'])ui.record(key,{selected:false});
-      card.hidden=true;ui.say('');
+    sync();
+    const startedAt=ui.dispatchTime();
+    if(ui.completed.has('trace')&&(!startedAt||model.fireResponse(Date.now()-startedAt).id!=='finished')){
+      ui.focusStation(fireSite.id,'locate');
     }
-    area.onchange=window.onchange=hot.onchange=smoke.onchange=invalidate;
-    card.hidden=true;
-    button(p,'执行研判',()=>{
-      if(area.value!==fireSite.id||window.value!=='5'||!hot.checked||!smoke.checked)return ui.say('请核对报异常的楼栋、最近5分钟窗口及两个联合触发条件。');
-      ['region','window','alarm'].forEach(k=>ui.record(k));event();ui.say(fireSite.device+'上报 '+fireEvent.temperature+' ℃，同一时刻检出烟雾。');
-    });p.append(card);
-    if(ui.completed.has('alarm')){area.value=fireSite.id;window.value='5';hot.checked=smoke.checked=true;event();}
+    if(!inspect.disabled){
+      inspect.hidden=true;
+      setTimeout(()=>{if(main.isConnected)inspect.hidden=false;},500);
+    }
   }
   function traffic(ui){
     const model=ui.model;
@@ -730,6 +754,7 @@ globalThis.monitoringWork=(()=>{
     else if(number===14)cleaning(ui);
     else if(number===15)video(ui);
     else if(number===16)fusion(ui);
+    else if(number===17&&((!kit.locked&&!kit.done)||kit.dispatchTime()))fire(ui);
     else if(number===18&&!kit.locked)traffic(ui);
     else if(kit.done||kit.locked){
       el(main,'strong',number===11?'原设备部署记录':model.steps[number-11][2]);

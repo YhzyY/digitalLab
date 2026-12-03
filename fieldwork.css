@@ -149,3 +149,19 @@
   filter:drop-shadow(0 0 2px #ffd264);
 }
 .stream-beam circle {fill:#fff8c9;stroke:#efab17;stroke-width:1.5;filter:drop-shadow(0 0 4px #ffb600)}
+
+/* The map frame signals an unresolved incident while keeping the model unobscured. */
+.map.fire-alert-frame {border-color:#c4544d;animation:fire-map-alert 1.65s ease-in-out infinite}
+@keyframes fire-map-alert {
+  0%,100% {box-shadow:0 0 0 2px #c24d4599,0 0 9px #bb34231a}
+  50% {box-shadow:0 0 0 4px #c33931,0 0 18px #b92d2452}
+}
+.obs-work .fire-action {background:#a72b26;color:#fff;border-color:#962722;font-weight:650;padding:10px 14px}
+.obs-work .fire-action:hover:enabled {background:#892520}
+.obs-work .fire-action:disabled {cursor:default;opacity:.68}
+.fire-trigger {color:#8c2422;background:#fff0ea;font-weight:650}
+.fire-detail>small {color:#52645e;line-height:1.5}
+.fire-dispatch-status:not([hidden]) {display:block;padding:8px 10px;border-left:3px solid #b55239;background:#fcf2e9;color:#7b3021;font-weight:650}
+@media (prefers-reduced-motion:reduce){
+  .map.fire-alert-frame {animation:none;box-shadow:0 0 0 3px #c4544d}
+}

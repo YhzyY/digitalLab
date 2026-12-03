@@ -649,7 +649,7 @@ globalThis.createCityView = function createCityView() {
     });
     updatePins(markers, width, height);
     Object.assign(root.dataset, { visualStep: String(visual.stage), layers: report.visible.join(','), vehicles: String(report.count), firstVehiclePosition: report.first, dronePosition: report.dronePosition?.join(',') || '', waterHeight: report.waterHeight.toFixed(2), roadDepth: String(report.depth), markers: markers.map(m => m.text).join(' | ') });
-    if (alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && (preview || report.animated) || monitorCanvas?.isConnected)
+    if (report.incidentMoving || alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && (preview || report.animated) || monitorCanvas?.isConnected)
       request();
   }
   function request() { if (!raf)

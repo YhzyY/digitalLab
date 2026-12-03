@@ -18,7 +18,27 @@ globalThis.cityScenarios = (function forStartTime(time) {
   const windows=[0,1,2].map(atMinute);
   const bankGround=100; // Centimetres above this station's local gauge zero.
   const floodEvent={time:atMinute(4),level:115,offline:atMinute(5)};
-  const fireEvent={time:atMinute(4),temperature:70,smoke:true};
+  const fireReadings=[[25,0],[25,0],[39,14],[56,46],[70,82]].map(([temperature,smokeIndex],i)=>({
+    station:sites.A.station.id,time:atMinute(i+2),temperature,smokeIndex,
+  }));
+  const lastFire=fireReadings.at(-1);
+  const fireEvent={time:lastFire.time,temperature:lastFire.temperature,smoke:lastFire.smokeIndex>0};
+  const firePhases=[
+    {id:'notify',label:'通知消防中',duration:1800},
+    {id:'respond',label:'消防已出警',duration:5200},
+    {id:'treat',label:'消防处理中',duration:4500},
+    {id:'control',label:'火情已控制',duration:2200},
+    {id:'cleanup',label:'后续清理中',duration:4600},
+  ];
+  function fireResponse(elapsed){
+    let offset=Math.max(0,elapsed);
+    for(const phase of firePhases){
+      if(offset<phase.duration)return {...phase,progress:offset/phase.duration,remaining:phase.duration-offset};
+      offset-=phase.duration;
+    }
+    return {id:'finished',label:'',progress:1,remaining:0};
+  }
+  const validDispatch=value=>Number.isSafeInteger(value)&&value>0&&value<=8640000000000000;
   const camera=sites.C.station;
   const raw=[];
   for(const [i,minute] of windows.entries()){
@@ -194,7 +214,7 @@ globalThis.cityScenarios = (function forStartTime(time) {
     ['region','window','alarm','trace'],['windows','average','congestion'],['match','level','unknown'],['perturb','rerun','report'],
   ];
   const rubric={
-    17:[['region','建筑区域',1],['window','时间窗口',1],['alarm','告警判定',1],['trace','查回触发记录',1]],
+    17:[['region','定位报警设备与楼栋',1],['window','查阅最近五分钟观测',1],['alarm','发送警情并完成模拟处置',1],['trace','查看温感与烟感触发记录',1]],
     18:[['windows','三个历史窗口',1],['average','平均车速',2],['congestion','拥堵标记',1]],
     19:[['match','水位与河岸监测点匹配',1],['level','积水等级',2],['unknown','缺测输出未知',1]],
     20:[['perturb','案例与缺测条件',2],['rerun','记录前后输出',2],['report','数据与规则分析',3],['report','可复现的复验记录',3]],
@@ -213,7 +233,9 @@ globalThis.cityScenarios = (function forStartTime(time) {
       case 15:return vehicles.map(v=>[camera.place+' · '+v.time+' · '+v.frame,v.plate+' · '+v.speed+' km/h']);
       case 16:return [...fusionSources.map(s=>[s.name,s.summary]),['融合记录',fusionRecords().length+' 条，按地点和采样时刻关联']];
       case 17:return [[sites.A.station.place,sites.A.station.device+' · '+sites.A.station.room],
-        ['触发规则','最近5分钟 · 同一探测器温度 > 60 ℃ 且检出烟雾'],[fireEvent.time,fireEvent.temperature+' ℃ · 检出烟雾 · 火警候选']];
+        ['触发规则','最近5分钟 · 同一探测器温度 > 60 ℃ 且检出烟雾'],
+        ...fireReadings.map(r=>[r.time,r.temperature+' ℃ · 烟雾指数 '+r.smokeIndex]),
+        [fireEvent.time,'疑似火情']];
       case 18:return [[camera.place,camera.device+' · '+windows.join('、')],['三窗车速',vehicles.map(v=>v.speed).join('、')+' km/h'],
         ['平均车速',judge('C',vehicles.map(v=>v.speed)).value+' km/h（截取一位小数）'],['教学规则','平均车速 < 30 km/h · 拥堵']];
       case 19:return [[sites.B.station.place,sites.B.station.device+' · 岸面刻度 '+bankGround+' cm'],
@@ -224,5 +246,5 @@ globalThis.cityScenarios = (function forStartTime(time) {
   }
   const weights=[6,4,4,4,3,5,4,3,4,4,5,4,3,15,5,5,4,4,4,10];
   return {forStartTime,validTime,baseTime,atMinute,sites,stationById,fireEvent,floodEvent,bankGround,depthAtBank,readingText,vehicles,fields,windows,speedWindows,trafficDraft,steps,criteria,weights,rubric,evidence,clean,sampleReview,packages,replay,judge,validateReport,
-    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult};
+    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult,fireReadings,firePhases,fireResponse,validDispatch};
 })();

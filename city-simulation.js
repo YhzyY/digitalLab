@@ -570,39 +570,9 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     p.needsUpdate = true;
     return height;
   }
-  // Rounded, lane-offset closed routes travel through intersections and around corners.
-  function makeRoute(nodes, reverse = false) {
-    if (reverse)
-      nodes = nodes.slice().reverse();
-    const pts = nodes.map(([x, z]) => new T.Vector3(x, 0, z));
-    const route = new T.CurvePath(), r = 5.5, lane = 2.55;
-    const sides = pts.map((p, i) => {
-      const next = pts[(i + 1) % pts.length], dir = next.clone().sub(p).normalize(), off = new T.Vector3(-dir.z * lane, 0, dir.x * lane);
-      return { dir, start: p.clone().add(off).addScaledVector(dir, r), end: next.clone().add(off).addScaledVector(dir, -r), off };
-    });
-    sides.forEach((side, i) => {
-      const next = sides[(i + 1) % sides.length], corner = pts[(i + 1) % pts.length].clone().add(side.off).add(next.off);
-      route.add(new T.LineCurve3(side.start, side.end));
-      route.add(new T.QuadraticBezierCurve3(side.end, corner, next.start));
-    });
-    const len = route.getLength(), n = Math.ceil(len / .75), samples = [];
-    for (let j = 0; j < n; j++)
-      samples.push(route.getPoint(j / n));
-    return { len, n, samples };
-  }
-  const circuits = [];
-  for (let i = 0; i < 4; i++)
-    for (let j = 0; j < 3; j++) {
-      const a = roadsX[i], b = roadsX[i + 1], c = roadsZ[j], d = roadsZ[j + 1];
-      circuits.push(makeRoute([[a, c], [b, c], [b, d], [a, d]], (i + j) % 2 === 0));
-    }
-  circuits.push(makeRoute([[-167, -39], [155, -39], [155, 39], [-167, 39]]), makeRoute([[-88, -110], [73, -110], [73, 110], [-88, 110]], true));
   const paints = ['#ec825c', '#64b5c4', '#d2bc7c', '#fff2da', '#4983ab', '#e397a4', '#507481', '#e3e1c7'];
-  const cars = [], maxCars = 80;
-  for (let i = 0; i < maxCars; i++) {
-    const route = circuits[(i * 9) % circuits.length];
-    cars.push({ route, distance: random() * route.len, rate: .86 + random() * .22, speed: 0, x: 0, z: 0, dx: 1, dz: 0 });
-  }
+  const maxCars=80, traffic=createStreetTraffic(maxCars,random);
+  const cars=traffic.fleet;
   const carParts = [[cube, 0, .61, 0, 3.55, .82, 1.58, null], [cube, -.14, 1.15, 0, 1.84, .62, 1.39, '#536a7c'], [cube, -.12, 1.49, 0, 1.36, .085, 1.42, null],
     ...[-1.05, 1.05].flatMap(x => [-.81, .81].map(z => [round, x, .33, z, .34, .20, .34, '#46505a'])),
     ...[-.49, .49].map(z => [cube, 1.79, .67, z, .065, .21, .36, '#fff2c6'])];
@@ -615,51 +585,15 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     layer('traffic').add(m);
     return { m, ox, oy, oz, w, h, d, wheel: geo === round };
   });
-  function locateCar(car) {
-    const r = car.route, t = car.distance * r.n / r.len, k = Math.floor(t), a = r.samples[k], b = r.samples[(k + 1) % r.n];
-    const length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    car.x = a.x + (b.x - a.x) * (t - k);
-    car.z = a.z + (b.z - a.z) * (t - k);
-    car.dx = (b.x - a.x) / length;
-    car.dz = (b.z - a.z) / length;
-  }
-  function drive(count, speed, delta) {
-    const phase = Math.floor(elapsed / 7);
-    for (let i = 0; i < count; i++)
-      locateCar(cars[i]);
-    for (let i = 0; i < count; i++) {
-      const car = cars[i];
-      let preferred = speed / 3.6 * car.rate;
-      const horizontal = Math.abs(car.dx) > .96, vertical = Math.abs(car.dz) > .96;
-      if (horizontal || vertical) {
-        const crossRoads = horizontal ? roadsX : roadsZ, sameRoads = horizontal ? roadsZ : roadsX;
-        const along = horizontal ? car.x : car.z, across = horizontal ? car.z : car.x, direction = Math.sign(horizontal ? car.dx : car.dz);
-        const street = sameRoads.find(v => Math.abs(v - across) < 4.8);
-        for (const cross of crossRoads) {
-          const distance = (cross - along) * direction - 8;
-          if (street === undefined || distance < -.15 || distance > 15)
-            continue;
-          if (greenAxis(horizontal ? cross : street, horizontal ? street : cross, phase) !== horizontal)
-            preferred = Math.min(preferred, Math.max(0, distance) * .95);
-        }
-      }
-      for (let j = 0; j < count; j++) {
-        const other = cars[j];
-        if (i === j || car.dx * other.dx + car.dz * other.dz < .86)
-          continue;
-        const dx = other.x - car.x, dz = other.z - car.z, along = dx * car.dx + dz * car.dz, lateral = Math.abs(dx * car.dz - dz * car.dx);
-        if (along > 0 && along < 14 && lateral < 1.3)
-          preferred = Math.min(preferred, Math.max(0, (along - 4.15) * 1.12));
-      }
-      car.speed += (preferred - car.speed) * Math.min(1, delta * (preferred < car.speed ? 5 : 1.35));
-      car.distance = (car.distance + car.speed * delta) % car.route.len;
-    }
+  function drive(count,speed,delta) {
+    traffic.advance(delta,speed,elapsed);
     let first = '';
     for (let i = 0; i < count; i++) {
       const car = cars[i];
-      locateCar(car);
       const x = car.x, z = car.z, yaw = -Math.atan2(car.dz, car.dx), cs = Math.cos(yaw), sn = Math.sin(yaw);
-      const y = roadsZ.some(v => Math.abs(z - v) < 7) ? bridgeY(x) + .05 : .35;
+      const onBridge=x>=1&&x<=71&&roadsZ.some(v=>Math.abs(z-v)<=5.3);
+      const y=onBridge?bridgeY(x)+.08-groups.traffic.position.y:.35;
+      car.renderY=y+groups.traffic.position.y;
       for (const { m, ox, oy, oz, w, h, d, wheel } of carMeshes) {
         dummy.position.set(x + ox * cs + oz * sn, y + oy, z - ox * sn + oz * cs);
         dummy.rotation.set(wheel ? Math.PI / 2 : 0, yaw, 0, 'YXZ');
@@ -910,10 +844,10 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
         : (active.traffic || monitorOpen) ? Math.min(maxCars, preview ? 48 : Math.max(0, Math.round(v.trafficCount ?? 24))) : 0;
       const first = count ? drive(count, preview ? 34 : (v.speed ?? 34), dt) : '';
       const scenarioMarkers=scenarioScene.update(v.scenario,elapsed,pulse);
-      return { ...record, markers:v.scenario?scenarioMarkers:record.markers, first, waterHeight, count, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(v.scenario || active.river || active.drone || active.streams || active.traffic) };
+      return { ...record, incidentMoving:scenarioScene.incidentMoving, markers:v.scenario?scenarioMarkers:record.markers, first, waterHeight, count, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(v.scenario || active.river || active.drone || active.streams || active.traffic) };
     },
     devicePoint(id) { return Object.hasOwn(deviceCoords, id) ? groups[id].position.toArray() : null; },
-    drawDetections:scenarioScene.drawDetections,
+    drawDetections:(ctx,camera,w,h)=>scenarioScene.drawDetections(ctx,camera,w,h,cars.slice(0,carMeshes[0].m.count)),
     pickStation:scenarioScene.pickStation,
     monitorTraffic(show) { groups.traffic.visible = show || !!active.traffic; },
     cameraPose() {

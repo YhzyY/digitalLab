@@ -328,6 +328,7 @@ globalThis.cityExperiment = (() => {
       delete next.appliedFlightSettings;
     }
     if(number<=18)delete next.trafficDraft;
+    if(number<=17)delete next.fireDispatchAt;
     if(number<=16){delete next.fusionJournal;delete next.fusionPose;}
     delete next.retest;
     delete next.report;

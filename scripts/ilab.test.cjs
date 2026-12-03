@@ -115,6 +115,7 @@ test('builds a full result with task evidence, actual operations and exactly 100
       draft.fusionPose={...draft.streamPose,zoom:2.8,stationId:'junction-east',playing:false};
       draft.fusionJournal=['space','readings','video','packages'].map((action,i)=>({action,at:1000+i,batchTime:draft.streamTime}));
     }
+    if(step.number===17)draft.fireDispatchAt=Date.now()-20000;
     if(step.number===20)draft.report={id:'C',missing:'speed2',before:'拥堵',after:'畅通',analysis:'缺少低速样本，平均车速升高到32.5，高于30的阈值。'};
     draft.minute = step.number % times.length;
     draft.tasks[step.number] = (globalThis.cityFieldwork.requirements[step.number] || []).map(([id]) => id);
@@ -138,6 +139,10 @@ test('builds a full result with task evidence, actual operations and exactly 100
   assert.equal(payload.steps[15].ext_data.datasets.C.windows[2].time,'15:00:37');
   assert.deepEqual(attempt.draft.streamPose,draft.streamPose);
   assert.deepEqual(attempt.draft.fusionPose,draft.fusionPose);
+  assert.equal(payload.steps[16].ext_data.fireDispatchAt,draft.fireDispatchAt);
+  assert.equal(payload.steps[16].ext_data.fireReadings.length,5);
+  assert.equal(cityExperiment.resetStepProgress(attempt.draft,17).fireDispatchAt,undefined);
+  assert.equal(cityExperiment.resetStepProgress(attempt.draft,18).fireDispatchAt,draft.fireDispatchAt);
   assert.deepEqual(payload.steps[15].ext_data.fusion.journal,draft.fusionJournal);
   assert.equal(payload.steps[15].ext_data.fusion.records.length,15);
   assert.deepEqual(cityExperiment.resetStepProgress(attempt.draft,17).fusionPose,draft.fusionPose);
