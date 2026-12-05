@@ -7,6 +7,7 @@ let session = { stepVersion: 2, answers: [], choices: {}, active: {}, tasks: {},
 let saved = true;
 let city;
 let remote;
+let studentName = '';
 let pending = [];
 let syncing;
 let syncError = '';
@@ -180,9 +181,9 @@ function revealCurrentStep() {
 function renderHome() {
   stepClock = undefined;
   root.innerHTML = `<header class="header"><div class="container topbar"><a href="#home" class="brand"><span>LAB</span>数字孪生城市实验室</a><a href="#modules">实验模块 ↓</a></div></header>
-  <main class="container">
+  <main class="container home">
     <section class="hero"><div class="hero-copy"><h1>数字孪生城市<br>虚拟仿真实验</h1>
-    <p>从航拍底图圈定测区，重建滨水街区，接入温度、水位与视频观测，在三个业务场景中研判并记录实验结果。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
+    <p>构建城市数字孪生模型，关联居民楼、路口与河岸的现场观测，实现多源数据融合，并完成火情应急、交通拥堵监控与河岸水位异常预警等典型场景应用。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
     <figure class="hero-preview"><img src="assets/city.webp" width="1360" height="870" alt="带建筑纹理、绿化和道路标线的教学街区俯视图"><figcaption>搭建完成后的样例街区</figcaption></figure></section>
     <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '本校实验 · 同一浏览器自动恢复进度'}</p>
     ${session.answers.length ? '<button type="button" id="restart">从空场景重做</button>' : ''}</div></div>
@@ -192,11 +193,12 @@ function renderHome() {
       <h3>${module.name}</h3><p>${module.description}</p><a href="${moduleLink(module)}">进入实验 →</a></article>`;
     }).join('')}</div></section>
   </main>`;
-  const showcase = visual(steps.map(step => step.options[0][0]), 0);
   city ??= createCityView();
   city.root.hidden = false;
   root.querySelector('.hero-preview').prepend(city.root);
-  city.update({ ...showcase, lines: [], markers: [] }, null, 'preview');
+  const bounds = citySurveyMap.extent;
+  city.update({ stage: steps.length, answers: [], useRefinedModel: true }, null, 'preview');
+  city.mountRefinedModel({ bounds, controls: cityExperiment.alignmentControls([], bounds) });
   root.querySelector('#restart')?.addEventListener('click', async () => {
     if (!confirm(remote ? '重新开始会创建新的实验记录。是否继续？' : '重新开始会清除本机的实验进度。是否继续？')) return;
     if (remote) {
@@ -316,7 +318,9 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   const stepIntro = `<div class="step-count">第 ${number} 步 · 共 ${steps.length} 步</div><h2>${step.title}</h2>${step.description ? `<p>${step.description}</p>` : ''}`;
   root.innerHTML = `<header class="header training"><div class="container topbar">
     <a href="#home">← 返回首页</a><h1>${module.name}</h1>
-    <button type="button" class="reset-step" id="reset-step"${locked || blocked ? ' disabled' : ''}>重置本步骤</button>
+    <div class="step-actions">
+    ${studentName ? '<span class="student-greeting"></span>' : ''}
+    <button type="button" class="reset-step" id="reset-step"${locked || blocked ? ' disabled' : ''}>重置本步骤</button></div>
     <span class="save" role="status" data-ilab-save${syncError || !saved ? '' : ' hidden'}>${syncError || (!saved ? syncLabel() : '')}</span>
     ${remote ? '<button type="button" id="retry-save" hidden>重试保存</button>' : ''}</div></header>
   <main class="container workspace${isReport ? ' report-workspace' : ''}">
@@ -358,6 +362,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     </aside>
   </main>`;
   const choiceSelect = root.querySelector('#choice');
+  if (studentName) root.querySelector('.student-greeting').textContent = '你好，' + studentName;
   root.querySelector('#reset-step').addEventListener('click', () => {
     if (locked || blocked) return;
     const question = `是否重置 第${number}步 ${step.title}的实验？\n\n注意，一旦重置，本步骤及后续已完成的实验记录和数据将清空，本重置不影响前序步骤的实验内容。`;
@@ -810,6 +815,10 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
 
 function render(message,{keepReconstruction=false,registrySelection}={}) {
   const openRubric=root.querySelector('details[data-score-step][open]')?.dataset.scoreStep;
+  const activeStep=()=>root.querySelector('.step-nav [aria-current="step"]')?.dataset.step;
+  const previousStep=activeStep();
+  const panelScroll=['.workspace > aside','.report-sheet','#city-mount'].map(selector=>
+    [selector,root.querySelector(selector)?.scrollTop || 0]);
   const cameraView=city?.locatedCameraView();
   const retainedResult=keepReconstruction?city?.finishedReconstruction():null;
   if (!retainedResult) city?.clearAlignment();
@@ -823,6 +832,12 @@ function render(message,{keepReconstruction=false,registrySelection}={}) {
   if(openRubric){
     const rubric=root.querySelector('details[data-score-step]');
     if(rubric?.dataset.scoreStep===openRubric)rubric.open=true;
+  }
+  if(previousStep && previousStep===activeStep()){
+    for(const [selector,top] of panelScroll){
+      const panel=root.querySelector(selector);
+      if(panel && top) panel.scrollTop=top;
+    }
   }
 }
 async function start() {
@@ -847,6 +862,7 @@ async function start() {
         return;
       }
       remote = connected.attempt;
+      studentName = typeof connected.dis === 'string' ? connected.dis.trim() : '';
       // Bind reloads to this history entry, never to other visits in the same browser.
       history.replaceState({ilabOriginId:remote.originId}, '', location.pathname + location.hash);
       storageKey = 'city-ilab:pending:' + remote.originId;

@@ -13,13 +13,15 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 async function enter(db, client, ticket) {
   const auth = await client.exchange(ticket);
   const key = client.appid + ':' + auth.un;
-  const credentials = JSON.stringify({original: auth.access_token, current: auth.access_token, expiresAt: auth.expires_time, count: 0});
+  const credentials = JSON.stringify({dis: auth.dis, original: auth.access_token, current: auth.access_token, expiresAt: auth.expires_time, count: 0});
   const token = randomBytes(32).toString('hex');
   const now = Date.now();
   await db.batch([
     db.prepare(`INSERT INTO ilab_students(student_key,username,credentials,attempt) VALUES(?,?,?,?)
-      ON CONFLICT(student_key) DO UPDATE SET credentials=excluded.credentials
-      WHERE json_extract(ilab_students.credentials,'$.original') <> json_extract(excluded.credentials,'$.original')`)
+      ON CONFLICT(student_key) DO UPDATE SET credentials=CASE
+        WHEN json_extract(ilab_students.credentials,'$.original') = json_extract(excluded.credentials,'$.original')
+        THEN json_set(ilab_students.credentials,'$.dis',json_extract(excluded.credentials,'$.dis'))
+        ELSE excluded.credentials END`)
       .bind(key, auth.un, credentials, JSON.stringify(createAttempt())),
     db.prepare('DELETE FROM ilab_sessions WHERE expires_at <= ?').bind(now),
     db.prepare('INSERT INTO ilab_sessions(digest,student_key,expires_at) VALUES(?,?,?)')
@@ -60,7 +62,7 @@ async function handleApi(request, url, op, db, client, title) {
   if (request.method !== (read ? 'GET' : 'POST')) throw new LabError('请求方式不受支持。', 405);
   if (!read && request.headers.get('Origin') !== url.origin) throw new LabError('请求来源不正确。', 403);
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)city_ilab=([a-f0-9]{64})(?:;|$)/)?.[1];
-  const session = token && await db.prepare(`SELECT s.student_key,s.attempt FROM ilab_sessions c
+  const session = token && await db.prepare(`SELECT s.student_key,s.attempt,json_extract(s.credentials,'$.dis') AS dis FROM ilab_sessions c
     JOIN ilab_students s USING(student_key) WHERE c.digest=? AND c.expires_at>?`).bind(digest(token), Date.now()).first();
   if (!session) {
     if (op === 'session') return json({connected:false, attempt:null});
@@ -69,7 +71,7 @@ async function handleApi(request, url, op, db, client, title) {
 
   const previous = JSON.parse(session.attempt);
   if (op === 'session' && previous.curriculumVersion === curriculumVersion && previous.draft.stepVersion === 2) {
-    return json({ connected:true, attempt:summary(previous) });
+    return json({ connected:true, dis:session.dis || '', attempt:summary(previous) });
   }
 
   // Each request can reach a different isolate. Fence writes and upstream submissions by student.
@@ -104,7 +106,7 @@ async function handleApi(request, url, op, db, client, title) {
     const priorVersion = prior.draft.stepVersion;
     attempt = currentAttempt([prior]);
     if (attempt !== prior || priorVersion !== attempt.draft.stepVersion) await persist(attempt !== prior ? prior : null);
-    if (op === 'session') return json({connected:true, attempt:summary(attempt)});
+    if (op === 'session') return json({connected:true, dis:session.dis || '', attempt:summary(attempt)});
     if (url.searchParams.get('originId') !== attempt.originId) throw new LabError('实验记录已变更，请刷新。', 409);
     const service = courseOperations(client, title, persist);
     switch (op) {

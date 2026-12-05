@@ -17,7 +17,10 @@ globalThis.createCityView = function createCityView() {
   keyboardCursor.setAttribute('aria-hidden','true');
   keyboardCursor.hidden = true;
   root.append(keyboardCursor);
-  let alignment, alignmentOptions, alignmentCamera, cameraTransition, cachedReconstruction, registry;
+  let alignment, alignmentOptions, alignmentCamera, cameraTransition, registry;
+  // Keep the full showcase and the student's latest survey available across navigation.
+  const reconstructionCache = new Map();
+  let cacheSlot;
   let alignmentTour=false;
   let softwareRenderer=false, interactionUntil=0, settleTimer;
   function interacting() {
@@ -32,7 +35,8 @@ globalThis.createCityView = function createCityView() {
   let playing = !reduced, previewPlaying = !reduced;
   const start = { azimuth: .23, elevation: .86, zoom: 1, shiftY: 0, street: false, x: -15, y: 4, z: 17 };
   const pose = { ...start };
-  const showcase = { ...start, zoom: 1.2 };
+  const showcaseStart = { ...start, azimuth: .335, elevation: .66, zoom: 1.19, x: -8, z: 16 };
+  const showcase = { ...showcaseStart };
   const view = () => preview ? showcase : pose;
   function init() {
     const probe=document.createElement('canvas').getContext('webgl2');
@@ -233,7 +237,7 @@ globalThis.createCityView = function createCityView() {
     cameraTransition=null;
     const p = view();
     if (action === 'home')
-      Object.assign(p, alignmentCamera || overview());
+      Object.assign(p, preview ? showcaseStart : alignmentCamera || overview());
     if (action === 'street' && !preview) {
       if (streetTarget === 'b')
         Object.assign(p, { x: -88, y: 3.4, z: -13, azimuth: .05, elevation: .055, zoom: 1, street: true });
@@ -490,15 +494,15 @@ globalThis.createCityView = function createCityView() {
   function clearAlignment({discard=false}={}) {
     registry?.dispose(); registry=null;
     canvas.style.cursor='';
-    if (discard&&cachedReconstruction) {
-      cachedReconstruction.scene.dispose();
-      cachedReconstruction=null;
+    if (discard) {
+      for (const cached of reconstructionCache.values()) cached.scene.dispose();
+      reconstructionCache.clear();
     }
     if (!alignment) return;
     if (!discard&&(alignment.restoringProduct()||['textured','refined'].includes(alignment.modelKind()))) {
-      cachedReconstruction?.scene.dispose();
-      cachedReconstruction={scene:alignment,key:JSON.stringify([alignmentOptions.bounds,alignmentOptions.controls]),
-        pose:{...pose}};
+      reconstructionCache.get(cacheSlot)?.scene.dispose();
+      reconstructionCache.set(cacheSlot,{scene:alignment,key:JSON.stringify([alignmentOptions.bounds,alignmentOptions.controls]),
+        pose:{...pose}});
       alignment.setVisible(false);
     } else alignment.dispose();
     alignmentOptions.overlays.forEach(node=>node.remove());
@@ -522,16 +526,24 @@ globalThis.createCityView = function createCityView() {
     } else {
       clearAlignment();
       const cacheKey=JSON.stringify([options.bounds,options.controls]);
-      const cached=options.reuseProduct&&cachedReconstruction?.key===cacheKey?cachedReconstruction:null;
+      cacheSlot=preview?'showcase':'survey';
+      let cached=reconstructionCache.get(cacheSlot);
+      if (options.operational && cached?.key!==cacheKey) {
+        const otherSlot=preview?'survey':'showcase';
+        const other=reconstructionCache.get(otherSlot);
+        if (other?.key===cacheKey && other.scene.modelKind()==='refined') {
+          cacheSlot=otherSlot;
+          cached=other;
+        }
+      }
+      if (!options.reuseProduct || cached?.key!==cacheKey) cached=null;
       if (cached) {
         alignment=cached.scene;
         alignment.setVisible(true);
-        cachedReconstruction=null;
+        reconstructionCache.delete(cacheSlot);
       } else {
-        if (cachedReconstruction&&cachedReconstruction.key!==cacheKey) {
-          cachedReconstruction.scene.dispose();
-          cachedReconstruction=null;
-        }
+        reconstructionCache.get(cacheSlot)?.scene.dispose();
+        reconstructionCache.delete(cacheSlot);
         alignment=createAlignmentScene({...options,scene,trees:city.surveyTrees,clipPlanes:cutPlanes,request,softwareRenderer});
       }
       if (!options.operational) {
@@ -569,7 +581,7 @@ globalThis.createCityView = function createCityView() {
         const error=document.createElement('div');
         error.className='city-error';
         error.setAttribute('role','alert');
-        error.textContent='无法加载精修模型的航拍纹理，请重新打开此步骤。';
+        error.textContent='无法加载街区的航拍纹理，请刷新页面重试。';
         owner.overlays.push(error);
         root.append(error);
       }

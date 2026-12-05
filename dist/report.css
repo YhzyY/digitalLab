@@ -1,5 +1,4 @@
 .workspace.report-workspace {
-  width: calc(100% - 2 * clamp(10px, 1.8vw, 36px));
   grid-template-columns: minmax(0, 65.4fr) minmax(0, 34.6fr);
   gap: clamp(12px, 1.15vw, 28px);
 }
@@ -33,7 +32,7 @@
 #written-guide h3 { margin: 16px 0 7px; padding: 7px 11px; border-left: 3px solid #3c8064; background: #eef4ef; font-size: 15px; }
 #written-guide ul { margin: 0; padding-left: 1.4em; color: #3e5549; font-size: 14px; line-height: 1.75; }
 #written-guide li + li { margin-top: 4px; }
-@media (max-width: 800px) { .workspace.report-workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 900px) { .workspace.report-workspace { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 520px) {
   .report-row { grid-template-columns: minmax(0, 1fr); }
   .report-row-label { border-right: 0; padding: 8px 12px; }

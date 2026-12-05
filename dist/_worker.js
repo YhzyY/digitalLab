@@ -3,10 +3,10 @@
 
 globalThis.cityReportData = (() => {
   const title = '数字孪生城市多源数据融合与智能态势感知虚拟仿真实验';
-  const purpose = '构建城市数字孪生模型，关联居民楼、路口与河岸的现场观测，实现多源数据，并完成火情判断、交通拥堵监控与河岸水位异常预警等典型场景应用';
+  const purpose = '构建城市数字孪生模型，关联居民楼、路口与河岸的现场观测，实现多源数据融合，并完成火情应急响应、交通拥堵监控与河岸水位异常预警等典型场景应用';
   const sections = [
-    {key:'principle', title:'二、实验原理', words:500, tips:['说明三维坐标如何把设备与居民楼、路口或河岸监测点联系起来。','结合一个观测值，解释异常值处理、时间对齐和多源融合如何影响研判。']},
-    {key:'procedure', title:'三、实验步骤', words:200, tips:['按实际顺序记录设备登记、观测接入、清洗与视频分析，以及生成融合记录的过程。','选择一次事件处置，写明地点、观测值和操作结果。可在相应段落插入截图。']},
+    {key:'principle', title:'二、实验原理', words:300, tips:['说明三维坐标如何把设备与居民楼、路口或河岸监测点联系起来。','结合一个观测值，解释异常值处理、时间对齐和多源融合如何影响研判。']},
+    {key:'procedure', title:'三、实验步骤', words:500, tips:['按实际顺序记录设备登记、观测接入、清洗与视频分析，以及生成融合记录的过程。','选择一次事件处置，写明地点、观测值和操作结果。可在相应段落插入截图。']},
     {key:'reflection', title:'四、实验心得', words:200, tips:['选择一次火情、拥堵或水位异常研判，说明哪条观测支持了你的判断。','记录遇到的问题、解决办法，以及你会如何验证结论。']},
   ];
   const imageBudget = 1150000;
@@ -1932,6 +1932,7 @@ function createIlabCore({ createHash, randomUUID }) {
           (exchange && (typeof object.un !== 'string' || !object.un))) {
         throw new LabError('实验空间未返回完整的身份凭证。', 502);
       }
+      if (exchange) object.dis = typeof object.dis === 'string' ? object.dis.trim() : '';
       return object;
     }
 
@@ -2326,13 +2327,15 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 async function enter(db, client, ticket) {
   const auth = await client.exchange(ticket);
   const key = client.appid + ':' + auth.un;
-  const credentials = JSON.stringify({original: auth.access_token, current: auth.access_token, expiresAt: auth.expires_time, count: 0});
+  const credentials = JSON.stringify({dis: auth.dis, original: auth.access_token, current: auth.access_token, expiresAt: auth.expires_time, count: 0});
   const token = randomBytes(32).toString('hex');
   const now = Date.now();
   await db.batch([
     db.prepare(`INSERT INTO ilab_students(student_key,username,credentials,attempt) VALUES(?,?,?,?)
-      ON CONFLICT(student_key) DO UPDATE SET credentials=excluded.credentials
-      WHERE json_extract(ilab_students.credentials,'$.original') <> json_extract(excluded.credentials,'$.original')`)
+      ON CONFLICT(student_key) DO UPDATE SET credentials=CASE
+        WHEN json_extract(ilab_students.credentials,'$.original') = json_extract(excluded.credentials,'$.original')
+        THEN json_set(ilab_students.credentials,'$.dis',json_extract(excluded.credentials,'$.dis'))
+        ELSE excluded.credentials END`)
       .bind(key, auth.un, credentials, JSON.stringify(createAttempt())),
     db.prepare('DELETE FROM ilab_sessions WHERE expires_at <= ?').bind(now),
     db.prepare('INSERT INTO ilab_sessions(digest,student_key,expires_at) VALUES(?,?,?)')
@@ -2373,7 +2376,7 @@ async function handleApi(request, url, op, db, client, title) {
   if (request.method !== (read ? 'GET' : 'POST')) throw new LabError('请求方式不受支持。', 405);
   if (!read && request.headers.get('Origin') !== url.origin) throw new LabError('请求来源不正确。', 403);
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)city_ilab=([a-f0-9]{64})(?:;|$)/)?.[1];
-  const session = token && await db.prepare(`SELECT s.student_key,s.attempt FROM ilab_sessions c
+  const session = token && await db.prepare(`SELECT s.student_key,s.attempt,json_extract(s.credentials,'$.dis') AS dis FROM ilab_sessions c
     JOIN ilab_students s USING(student_key) WHERE c.digest=? AND c.expires_at>?`).bind(digest(token), Date.now()).first();
   if (!session) {
     if (op === 'session') return json({connected:false, attempt:null});
@@ -2382,7 +2385,7 @@ async function handleApi(request, url, op, db, client, title) {
 
   const previous = JSON.parse(session.attempt);
   if (op === 'session' && previous.curriculumVersion === curriculumVersion && previous.draft.stepVersion === 2) {
-    return json({ connected:true, attempt:summary(previous) });
+    return json({ connected:true, dis:session.dis || '', attempt:summary(previous) });
   }
 
   // Each request can reach a different isolate. Fence writes and upstream submissions by student.
@@ -2417,7 +2420,7 @@ async function handleApi(request, url, op, db, client, title) {
     const priorVersion = prior.draft.stepVersion;
     attempt = currentAttempt([prior]);
     if (attempt !== prior || priorVersion !== attempt.draft.stepVersion) await persist(attempt !== prior ? prior : null);
-    if (op === 'session') return json({connected:true, attempt:summary(attempt)});
+    if (op === 'session') return json({connected:true, dis:session.dis || '', attempt:summary(attempt)});
     if (url.searchParams.get('originId') !== attempt.originId) throw new LabError('实验记录已变更，请刷新。', 409);
     const service = courseOperations(client, title, persist);
     switch (op) {
