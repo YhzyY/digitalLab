@@ -109,7 +109,7 @@ async function handleApi(request, url, op, db, client, title) {
     const service = courseOperations(client, title, persist);
     switch (op) {
       case 'progress': {
-        const bytes = await readBody(request, 64 * 1024);
+        const bytes = await readBody(request, globalThis.cityReportData.requestLimit);
         let data;
         try { data = JSON.parse(new TextDecoder().decode(bytes)); }
         catch { throw new LabError('请求格式不正确。'); }

@@ -577,19 +577,19 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
     ...[-1.05, 1.05].flatMap(x => [-.81, .81].map(z => [round, x, .33, z, .34, .20, .34, '#46505a'])),
     ...[-.49, .49].map(z => [cube, 1.79, .67, z, .065, .21, .36, '#fff2c6'])];
   const carMeshes = carParts.map(([geo, ox, oy, oz, w, h, d, tint]) => {
-    const m = new T.InstancedMesh(geo, new T.MeshLambertMaterial(), maxCars);
+    const m = new T.InstancedMesh(geo, new T.MeshLambertMaterial(), maxCars+18);
     m.frustumCulled = false;
     m.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    for (let i = 0; i < maxCars; i++)
+    for (let i = 0; i < m.count; i++)
       m.setColorAt(i, color.set(tint || paints[i % paints.length]));
     layer('traffic').add(m);
     return { m, ox, oy, oz, w, h, d, wheel: geo === round };
   });
-  function drive(count,speed,delta) {
+  function drive(fleet,speed,delta) {
     traffic.advance(delta,speed,elapsed);
     let first = '';
-    for (let i = 0; i < count; i++) {
-      const car = cars[i];
+    for (let i = 0; i < fleet.length; i++) {
+      const car = fleet[i];
       const x = car.x, z = car.z, yaw = -Math.atan2(car.dz, car.dx), cs = Math.cos(yaw), sn = Math.sin(yaw);
       const onBridge=x>=1&&x<=71&&roadsZ.some(v=>Math.abs(z-v)<=5.3);
       const y=onBridge?bridgeY(x)+.08-groups.traffic.position.y:.35;
@@ -605,7 +605,7 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
         first = [x, z].map(v => v.toFixed(3)).join(',');
     }
     for (const { m } of carMeshes) {
-      m.count = count;
+      m.count = fleet.length;
       m.instanceMatrix.needsUpdate = true;
     }
     return first;
@@ -842,9 +842,17 @@ globalThis.createCitySimulation = function createCitySimulation(scene) {
       const waterHeight = active.river ? waterLevel(level, depth, elapsed) : 0;
       const count = active.traffic === 15 ? maxCars
         : (active.traffic || monitorOpen) ? Math.min(maxCars, preview ? 48 : Math.max(0, Math.round(v.trafficCount ?? 24))) : 0;
-      const first = count ? drive(count, preview ? 34 : (v.speed ?? 34), dt) : '';
       const scenarioMarkers=scenarioScene.update(v.scenario,elapsed,pulse);
-      return { ...record, incidentMoving:scenarioScene.incidentMoving, markers:v.scenario?scenarioMarkers:record.markers, first, waterHeight, count, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(v.scenario || active.river || active.drone || active.streams || active.traffic) };
+      const queue=scenarioScene.incidentTraffic?.queue;
+      let fleet=count===cars.length?cars:cars.slice(0,count);
+      if(queue?.length){
+        const [cx,,cz]=cityScenarios.sites.C.station.anchor;
+        // Reserve the approaches for the stopped vehicles, their release and the patrol lane.
+        fleet=fleet.filter(c=>Math.abs(c.x-cx)>68||Math.abs(c.z-cz)>10);
+        fleet=fleet.concat(queue);
+      }
+      const first = count ? drive(fleet, preview ? 34 : (v.speed ?? 34), dt) : '';
+      return { ...record, incidentMoving:scenarioScene.incidentMoving, markers:v.scenario?scenarioMarkers:record.markers, first, waterHeight, count:fleet.length, depth, dronePosition: active.drone ? drone.getWorldPosition(dummy.position).toArray() : null, animated: !!(v.scenario || active.river || active.drone || active.streams || active.traffic) };
     },
     devicePoint(id) { return Object.hasOwn(deviceCoords, id) ? groups[id].position.toArray() : null; },
     drawDetections:(ctx,camera,w,h)=>scenarioScene.drawDetections(ctx,camera,w,h,cars.slice(0,carMeshes[0].m.count)),

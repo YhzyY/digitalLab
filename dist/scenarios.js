@@ -1,6 +1,6 @@
 'use strict';
 
-globalThis.cityScenarios = (function forStartTime(time) {
+globalThis.cityScenarios = (function forStartTime(time,legacyFlood=false) {
   const stations=cityInspection.stations;
   const stationById=Object.fromEntries(stations.map(s=>[s.id,s]));
   const sites={
@@ -17,7 +17,11 @@ globalThis.cityScenarios = (function forStartTime(time) {
   }
   const windows=[0,1,2].map(atMinute);
   const bankGround=100; // Centimetres above this station's local gauge zero.
-  const floodEvent={time:atMinute(4),level:115,offline:atMinute(5)};
+  const floodReadings=[95,102,108,115,130].map((level,i)=>({time:atMinute(i*10),level}));
+  const floodEvent=legacyFlood?{time:atMinute(4),level:115,offline:atMinute(5)}:floodReadings.at(-1);
+  function forAttempt(draft){
+    return forStartTime(draft.streamTime,Boolean(draft.answers?.[18]&&draft.tasks?.[19]?.includes('unknown')));
+  }
   const fireReadings=[[25,0],[25,0],[39,14],[56,46],[70,82]].map(([temperature,smokeIndex],i)=>({
     station:sites.A.station.id,time:atMinute(i+2),temperature,smokeIndex,
   }));
@@ -30,15 +34,38 @@ globalThis.cityScenarios = (function forStartTime(time) {
     {id:'control',label:'火情已控制',duration:2200},
     {id:'cleanup',label:'后续清理中',duration:4600},
   ];
-  function fireResponse(elapsed){
+  const trafficPhases=[
+    {id:'notify',label:'通知交警中',duration:1800},
+    {id:'respond',label:'交警已出警',duration:4800},
+    {id:'treat',label:'交警处理中',duration:4200},
+    {id:'control',label:'拥堵已缓解',duration:4200},
+    {id:'cleanup',label:'后续清理中',duration:4400},
+  ];
+  const floodPhases=[
+    {id:'cordon',label:'警戒线布置中',duration:11000},
+    {id:'advisory',label:'已通知市民勿靠近河岸',duration:3500},
+  ];
+  const floodResponse=elapsed=>responseAt(floodPhases,elapsed);
+  const fireResponse=elapsed=>responseAt(firePhases,elapsed);
+  const trafficResponse=elapsed=>responseAt(trafficPhases,elapsed);
+  function responseAt(phases,elapsed){
     let offset=Math.max(0,elapsed);
-    for(const phase of firePhases){
+    for(const phase of phases){
       if(offset<phase.duration)return {...phase,progress:offset/phase.duration,remaining:phase.duration-offset};
       offset-=phase.duration;
     }
     return {id:'finished',label:'',progress:1,remaining:0};
   }
   const validDispatch=value=>Number.isSafeInteger(value)&&value>0&&value<=8640000000000000;
+  function normalizeTrafficCase(value){
+    if(!['detail','replay','evidence'].includes(value?.stage))return null;
+    const dispatchedAt=value.stage==='evidence'&&validDispatch(value.dispatchedAt)?value.dispatchedAt:undefined;
+    return {stage:value.stage,...(dispatchedAt?{dispatchedAt}:{})};
+  }
+  const collisionVehicles=[
+    {plate:'鄂A·J601',maneuver:'直行车辆',photo:'collision-straight.jpg',distance:30,seconds:4},
+    {plate:'鄂A·J602',maneuver:'转弯车辆',photo:'collision-turn.jpg',distance:12,seconds:4},
+  ].map(v=>({...v,meanSpeed:v.distance/v.seconds*3.6}));
   const camera=sites.C.station;
   const raw=[];
   for(const [i,minute] of windows.entries()){
@@ -206,18 +233,18 @@ globalThis.cityScenarios = (function forStartTime(time) {
     ['多源数据融合','将模型空间位置、实时数字读数、视频分析结果等所有数据合为一体，并像记日记一样记录数据处理的每一步来源。','空间位置、设备观测与视频特征已融合'],
     ['火警触发研判','选择建筑区域和时间窗，配置联合触发规则，研判后查看事件依据。','火警候选事件已核验'],
     ['交通拥堵特征诊断','在时序分析工具中选取最近三个已完成窗口，计算均速并按教学阈值提交判断。','公园东南路口已标记为拥堵'],
-    ['积水观测与分级评定','关联传感器与河岸监测点，依据水位判定等级，同时处理离线观测。','河道西岸两个时刻的积水等级已记录'],
-    ['实验报告','任选一项研判，将一条观测设为缺测，重跑规则并提交前后对比报告。','态势判断复验报告已提交'],
+    ['积水观测与分级评定','关联传感器与河岸监测点，依据水位判定等级，同时处理离线观测。',legacyFlood?'河道西岸两个时刻的积水等级已记录':'已查看河岸水位并完成沿岸警戒'],
+    ['实验报告','','实验报告已保存'],
   ];
   const criteria=[
     cityInspection.criteria,stations.map(s=>s.id),['stream'],['clean','align'],['detect'],['packages'],
-    ['region','window','alarm','trace'],['windows','average','congestion'],['match','level','unknown'],['perturb','rerun','report'],
+    ['region','window','alarm','trace'],['windows','average','congestion'],legacyFlood?['match','level','unknown']:['gauge','dispatch','cordon'],['written'],
   ];
   const rubric={
     17:[['region','定位报警设备与楼栋',1],['window','查阅最近五分钟观测',1],['alarm','发送警情并完成模拟处置',1],['trace','查看温感与烟感触发记录',1]],
     18:[['windows','三个历史窗口',1],['average','平均车速',2],['congestion','拥堵标记',1]],
-    19:[['match','水位与河岸监测点匹配',1],['level','积水等级',2],['unknown','缺测输出未知',1]],
-    20:[['perturb','案例与缺测条件',2],['rerun','记录前后输出',2],['report','数据与规则分析',3],['report','可复现的复验记录',3]],
+    19:legacyFlood?[['match','水位与河岸监测点匹配',1],['level','积水等级',2],['unknown','缺测输出未知',1]]:[['gauge','查看五次水尺读数与岸面刻度',1],['dispatch','通知道路部门应急响应',1],['cordon','完成警戒线布设与市民告知',2]],
+    20:[['written','保存实验报告',10]],
   };
   function evidence(number,marks){
     switch(number){
@@ -238,13 +265,16 @@ globalThis.cityScenarios = (function forStartTime(time) {
         [fireEvent.time,'疑似火情']];
       case 18:return [[camera.place,camera.device+' · '+windows.join('、')],['三窗车速',vehicles.map(v=>v.speed).join('、')+' km/h'],
         ['平均车速',judge('C',vehicles.map(v=>v.speed)).value+' km/h（截取一位小数）'],['教学规则','平均车速 < 30 km/h · 拥堵']];
-      case 19:return [[sites.B.station.place,sites.B.station.device+' · 岸面刻度 '+bankGround+' cm'],
+      case 19:if(!legacyFlood)return [[sites.B.station.place,sites.B.station.device+' · 岸面刻度 '+bankGround+' cm'],
+        ...floodReadings.map(r=>[r.time,'水尺 '+r.level+' cm · 积水深度 '+depthAtBank(r.level)+' cm']),
+        ...(marks.includes('cordon')?[['应急响应','警戒线已布置，已通知市民勿靠近河岸']]:[])];
+        return [[sites.B.station.place,sites.B.station.device+' · 岸面刻度 '+bankGround+' cm'],
         [floodEvent.time,'水尺 '+floodEvent.level+' cm · 积水深度 '+depthAtBank(floodEvent.level)+' cm · 重度积水'],
         [floodEvent.offline,'同一传感器离线 · 水尺 -- · 未知']];
       default:return [];
     }
   }
   const weights=[6,4,4,4,3,5,4,3,4,4,5,4,3,15,5,5,4,4,4,10];
-  return {forStartTime,validTime,baseTime,atMinute,sites,stationById,fireEvent,floodEvent,bankGround,depthAtBank,readingText,vehicles,fields,windows,speedWindows,trafficDraft,steps,criteria,weights,rubric,evidence,clean,sampleReview,packages,replay,judge,validateReport,
-    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult,fireReadings,firePhases,fireResponse,validDispatch};
+  return {forStartTime,forAttempt,legacyFlood,floodReadings,floodPhases,floodResponse,validTime,baseTime,atMinute,sites,stationById,fireEvent,floodEvent,bankGround,depthAtBank,readingText,vehicles,fields,windows,speedWindows,trafficDraft,steps,criteria,weights,rubric,evidence,clean,sampleReview,packages,replay,judge,validateReport,
+    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult,fireReadings,firePhases,fireResponse,validDispatch,trafficResponse,trafficPhases,collisionVehicles,normalizeTrafficCase};
 })();

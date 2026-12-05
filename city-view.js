@@ -439,7 +439,8 @@ globalThis.createCityView = function createCityView() {
       if (!show)
         return;
       const w = el.offsetWidth, h = el.offsetHeight, left = Math.max(3, Math.min(width - w - 3, x - w / 2));
-      let top = Math.max(3, y - h - 8);
+      const lift = (m.liftRatio || 0) * height;
+      let top = Math.max(3, y - h - 8 - lift);
       for (let n = 0; n < markers.length; n++) {
         const hit = rects.find(r => left < r.x + r.w + 2 && left + w + 2 > r.x && top < r.y + r.h + 1 && top + h + 1 > r.y);
         if (!hit)
