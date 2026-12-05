@@ -116,7 +116,34 @@ test('builds a full result with task evidence, actual operations and exactly 100
       draft.fusionJournal=['space','readings','video','packages'].map((action,i)=>({action,at:1000+i,batchTime:draft.streamTime}));
     }
     if(step.number===17)draft.fireDispatchAt=Date.now()-20000;
-    if(step.number===20)draft.report={id:'C',missing:'speed2',before:'拥堵',after:'畅通',analysis:'缺少低速样本，平均车速升高到32.5，高于30的阈值。'};
+    if(step.number===20){
+      draft.writtenReport={principle:[{text:'空间对象与观测设备关联'}],procedure:[{text:'逐点核对读数'}],reflection:[{text:'对齐采样时间'}]};
+      saveProgress(attempt,{draft});
+      assert.deepEqual(attempt.draft.writtenReport,draft.writtenReport);
+      assert.equal(cityExperiment.resetStepProgress(attempt.draft,20).writtenReport,undefined);
+      const invalid=structuredClone(draft);
+      invalid.writtenReport.procedure=[{text:'记录'},{image:'https://example.invalid/image'},{text:''}];
+      assert.throws(()=>saveProgress(attempt,{draft:invalid}),/截图|报告/);
+    }
+    if(step.number===20){
+      const empty=structuredClone(draft);
+      empty.writtenReport=cityReportData.read();
+      empty.answers.push(step.options[0][0]);
+      const firstSave=structuredClone(attempt);
+      saveProgress(firstSave,{draft:empty,action:{step:20}});
+      assert.equal(firstSave.draft.answers.length,20);
+      assert.deepEqual(firstSave.records[19].tasks,['written']);
+      assert.deepEqual(firstSave.draft.writtenReport,empty.writtenReport);
+      const legacy=structuredClone(empty);
+      delete legacy.writtenReport;
+      legacy.tasks[20]=['perturb','rerun','report'];
+      legacy.report={id:'C',missing:'speed2',before:'拥堵',after:'畅通',analysis:'缺少低速样本，平均车速升高到32.5，高于30的阈值。'};
+      const oldAttempt=structuredClone(attempt);
+      saveProgress(oldAttempt,{draft:legacy,action:{step:20}});
+      const oldStep=buildResult(oldAttempt,'test1','10000').steps[19];
+      assert.equal(oldStep.score,10);
+      assert.deepEqual(oldStep.ext_data.report.altered,[40,25,null]);
+    }
     draft.minute = step.number % times.length;
     draft.tasks[step.number] = (globalThis.cityFieldwork.requirements[step.number] || []).map(([id]) => id);
     draft.answers.push(step.options[0][0]);
@@ -149,8 +176,8 @@ test('builds a full result with task evidence, actual operations and exactly 100
   assert.equal(cityExperiment.resetStepProgress(attempt.draft,16).fusionJournal,undefined);
   assert.equal(cityExperiment.resetStepProgress(attempt.draft,16).fusionPose,undefined);
   assert.deepEqual(payload.steps.slice(16).map(step=>step.score),[4,4,4,10]);
-  assert.equal(payload.steps[19].ext_data.report.afterValue,32.5);
-  assert.deepEqual(payload.steps[19].ext_data.report.altered,[40,25,null]);
+  assert.deepEqual(payload.steps[19].ext_data.tasks,['written']);
+  assert.equal(payload.steps[19].ext_data.report,undefined);
   assert.equal(payload.steps.reduce((sum, step) => sum + step.score, 0), 100);
   assert.equal(payload.steps.reduce((sum, step) => sum + step.maxScore, 0), 100);
   for (const step of payload.steps) {

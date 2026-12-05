@@ -142,20 +142,26 @@ globalThis.createScenarioScene=function(scene){
     }
     context.restore();
   }
-  let incidentMoving=false;
+  const trafficIncident=createTrafficIncident(root,camera,junctionEdge(cx,cz));
+  let floodIncident;
+  let incidentMoving=false,incidentTraffic=null;
   function update(state,time,pulse){
     root.visible=!!state&&state.number!==11;
     marks.length=0;
     const incident=state?.number===17?state.fireIncident:null;
     incidentMoving=response.update(incident,Date.now());
+    incidentTraffic=trafficIncident.update(state,Date.now());
+    incidentMoving=incidentMoving||Boolean(incidentTraffic?.moving);
+    if(state?.number===19&&!floodIncident)floodIncident=createFloodIncident(root,bank);
+    if(floodIncident)incidentMoving=floodIncident.update(state,Date.now())||incidentMoving;
     if(!state)return marks;
     const {number,tasks,fireEvent=cityScenarios.fireEvent,floodEvent=cityScenarios.floodEvent}=state;
     if(number===11)return cityInspection.markers(tasks[11]);
     const has=(n,key)=>number>=n&&tasks[n]?.includes(key);
     const rerun=has(20,'rerun')&&state.retest?cityScenarios.replay(state.retest.id,state.retest.missing):null;
     const alarm=number===20&&has(17,'alarm')&&rerun?.id!=='A';
-    road.visible=(number===18||number===20)&&has(18,'congestion')&&(rerun?.id!=='C'||rerun.after==='拥堵');
-    water.visible=has(19,'level')&&rerun?.id!=='B';
+    road.visible=number===20&&has(18,'congestion')&&(rerun?.id!=='C'||rerun.after==='拥堵');
+    water.visible=(has(19,'level')||number===20&&has(19,'cordon'))&&rerun?.id!=='B';
     building.visible=alarm;
     building.material.opacity=.7+.23*Math.sin(time*2);
     const onlineStage=number>=13&&number<=19;
@@ -183,19 +189,20 @@ globalThis.createScenarioScene=function(scene){
       const pickSensor=number===12||onlineStage;
       marks.push({point:s.kind==='alarm'?s.anchor:s.position,text:s.device+' · '+s.place,
         id:pickSensor?'sensor-'+id:null,icon:s.kind,focused,online,joining,streamStation:onlineStage?id:null,step:number});
-      const pickSite=number===12||number===19&&state.choosingBank||number===15&&s===camera;
+      const pickSite=number===12||number===15&&s===camera;
       let result='';
       if(rerun?.station===id)result='复验 · '+rerun.after;
       else if(s===fire&&incident&&['detail','notify','respond','treat'].includes(incident.phase))result='疑似火情';
       else if(s===fire&&alarm)result=fireEvent.time+' 火警候选';
-      else if(s===camera&&road.visible)result='拥堵';
+      else if(s===camera&&(road.visible||incidentTraffic?.queue.length&&['detail','notify','respond','treat'].includes(state.trafficPhase)))result='拥堵';
       else if(s===bank&&water.visible)result=floodEvent.time+' 重度积水';
       if(s===bank&&has(19,'unknown')&&rerun?.station!==id)result+=' / '+floodEvent.offline+' 未知';
       if(pickSite||result||(onlineStage&&focused)||(analyzing&&s===bank))marks.push({point:guide?(guidePoints.get(id)||s.anchor):s.anchor,
         text:guide?'点击「'+s.place+'」完成关联':s.place+(result?' · '+result:''),
-        id:pickSite?'site-'+id:null,guide,step:number});
+        id:pickSite?'site-'+id:null,guide,step:number,
+        liftRatio:number===18 && s===camera ? .22 : 0});
     }
     return marks;
   }
-  return {update,drawDetections,pickStation,get incidentMoving(){return incidentMoving;}};
+  return {update,drawDetections,pickStation,get incidentTraffic(){return incidentTraffic;},get incidentMoving(){return incidentMoving;}};
 };

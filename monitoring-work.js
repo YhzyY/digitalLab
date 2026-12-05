@@ -1,7 +1,7 @@
 'use strict';
 
 globalThis.monitoringWork=(()=>{
-  const model=cityScenarios,sites=model.sites,ids=Object.keys(sites);
+  const model=cityScenarios,sites=model.sites;
   const stations=cityInspection.stations,fireSite=sites.A.station,bank=sites.B.station,camera=sites.C.station;
   const requirements=Object.fromEntries(model.criteria.map((row,index)=>[index+11,row.map(key=>[key,key])]));
   function el(parent,tag,text,cls){
@@ -598,156 +598,146 @@ globalThis.monitoringWork=(()=>{
     }
   }
   function traffic(ui){
-    const model=ui.model;
-    const p=ui.main;
-    el(p,'h3',camera.place+' · 时序分析');
-    el(p,'p','使用'+camera.device+'的车辆特征记录。每个窗口各有一个有效车速样本，请勾选最近三个已完成窗口。');
-    const rows=model.speedWindows();
-    const history=[{time:model.atMinute(-1),speed:38},...rows];
-    const hasMean=ui.completed.has('average')||ui.done;
-    const draft=model.trafficDraft(ui.trafficDraft) || {
-      times:hasMean?rows.map(r=>r.time):[],status:ui.completed.has('congestion')||ui.done?'拥堵':'',
-    };
-    const checks=history.map(r=>check(p,r.time+' · '+r.speed+' km/h',draft.times.includes(r.time)));
-    const selected=()=>history.filter((_,i)=>checks[i].checked);
-    const correct=()=>!checks[0].checked&&checks.slice(1).every(c=>c.checked);
-    let average=hasMean&&correct()?model.judge('C',selected().map(r=>r.speed)):null;
-    const calc=button(p,'计算平均车速',()=>{
-      if(!correct())return ui.say('请勾选最近三个时间窗：'+rows.map(r=>r.time).join('、')+'。');
-      average=model.judge('C',selected().map(r=>r.speed));
-      if(!ui.done){ui.record('windows',{persist:false});ui.record('average',{persist:false});}
-      sync();ui.say('已计算三个时间窗的平均车速，请对照教学阈值选择道路状态。');
+    const {model,main}=ui;
+    const folder='assets/monitoring/';
+    const inspect=button(main,'公园东南路口出现交通拥堵，查看详情',()=>{
+      ui.saveTrafficCase({stage:'detail'});
+      ui.focusStation(camera.id,'locate');
+      sync();review.focus({preventScroll:true});
     });
-    const output=el(p,'output');
-    const lookup=el(p,'details');el(lookup,'summary','教学阈值表');el(lookup,'p','平均车速 < 30 km/h 为拥堵，达到 30 km/h 为畅通。');
-    const status=appendChoice(p,'道路状态',[['畅通','畅通'],['拥堵','拥堵']]);
-    status.value=draft.status;
-    const submit=button(p,'提交拥堵标记',()=>{
-      if(status.value!==average?.status)return ui.say('请对照平均车速和 30 km/h 的阈值核对状态。');
-      if(!ui.done){ui.record('congestion',{persist:false});sync();ui.say(camera.place+'已标记为拥堵，可以保存本步结果。');}
-      else ui.say('复核完成 · '+camera.place+'平均车速 '+average.value+' km/h，判定为拥堵。');
-    });
-    function sync(persist=true){
-      output.textContent=average?'平均车速 '+average.value+' km/h（截取一位小数）':'已选 '+selected().length+' 个时间窗，请选取最近三个。';
-      calc.disabled=selected().length===0;
-      submit.disabled=!average||!status.value;
-      if(!ui.done&&persist)ui.saveTrafficDraft({times:selected().map(r=>r.time),status:status.value});
-    }
-    for(const c of checks)c.onchange=()=>{
-      average=null;status.value='';
-      if(!ui.done)for(const id of ['average','windows','congestion'])ui.record(id,{selected:false,persist:false});
-      sync();ui.say('');
-    };
-    status.onchange=()=>{
-      if(!ui.done)ui.record('congestion',{selected:false,persist:false});
+    inspect.className='fire-action';
+    const detail=el(main,'section',undefined,'traffic-detail');
+    el(detail,'h3',camera.place+' · '+camera.device);
+    const review=button(detail,'调取摄像头近5分钟画面',()=>{
+      ui.saveTrafficCase({stage:'replay'});
       sync();
+      video.focus({preventScroll:true});
+      video.play().catch(()=>{});
+    });
+    review.className='stream-preview';
+    const footage=el(detail,'section');
+    el(footage,'small',model.atMinute(-3)+' — '+model.atMinute(2)+' · 近五分钟事故片段（仿真回放）');
+    const video=el(footage,'video',undefined,'stream-footage');
+    video.controls=true;video.muted=true;video.playsInline=true;
+    video.setAttribute('aria-label','红色直行车闯红灯，与侧向驶入的蓝色转弯车碰撞');
+    const evidence=el(footage,'section');
+    el(evidence,'h3','事故车辆抓拍');
+    const photos=el(evidence,'div',undefined,'collision-photos');
+    for(const car of model.collisionVehicles){
+      const card=el(photos,'figure'),img=el(card,'img');
+      img.src=folder+car.photo;img.alt=car.maneuver+'的事故前监控抓拍';
+      const caption=el(card,'figcaption');
+      el(caption,'strong',car.plate);
+      el(caption,'span',car.maneuver+' · 平均 '+car.meanSpeed.toFixed(1)+' km/h');
+    }
+    el(evidence,'small','单车均速按碰撞前 4 秒的轨迹计算。');
+    const speeds=model.speedWindows().map(r=>r.speed);
+    el(evidence,'p','路口最近三个时间窗为 '+speeds.join('、')+' km/h，平均 '+model.judge('C',speeds).value+' km/h，低于教学拥堵阈值 30 km/h。');
+    const send=button(evidence,'联系交警并发送详情',()=>{
+      if(send.disabled)return;
+      ui.saveTrafficCase({stage:'evidence',dispatchedAt:Date.now()});
+      sync();ui.map.scrollIntoView({block:'nearest'});
+    });
+    send.className='fire-action';
+    const status=el(ui.map,'output',undefined,'fire-dispatch-status');
+    status.setAttribute('aria-live','polite');
+    function revealEvidence(){
+      if(!main.isConnected||ui.trafficCase()?.stage!=='replay')return;
+      ui.saveTrafficCase({stage:'evidence'});sync();
+    }
+    video.ontimeupdate=()=>{if(video.currentTime>=5)revealEvidence();};
+    video.onended=revealEvidence;
+    video.onerror=()=>{
+      if(!main.isConnected)return;
+      ui.say('视频加载失败。已展示事故抓拍：红色直行车越过红灯停止线，与侧向转弯的蓝车碰撞。');
+      revealEvidence();
     };
-    sync(false);
+    let timer;
+    function sync(){
+      if(!main.isConnected)return;
+      clearTimeout(timer);
+      const incident=ui.trafficCase();
+      inspect.hidden=Boolean(incident);
+      detail.hidden=!incident;
+      footage.hidden=!incident||incident.stage==='detail';
+      review.hidden=!footage.hidden;
+      evidence.hidden=incident?.stage!=='evidence';
+      if(!footage.hidden&&!ui.completed.has('windows'))ui.record('windows');
+      if(!evidence.hidden&&!ui.completed.has('average'))ui.record('average');
+      if(!footage.hidden&&!video.hasAttribute('src'))video.src=folder+'junction-east-collision.mp4';
+      const state=incident?.dispatchedAt?model.trafficResponse(Date.now()-incident.dispatchedAt):null;
+      ui.showTrafficPhase(state?.id||(incident?'detail':'alert'));
+      status.hidden=!state?.label;status.textContent=state?.label||'';
+      send.disabled=Boolean(state)||ui.locked||ui.done;
+      if(state?.id==='finished'){
+        if(!ui.completed.has('congestion'))ui.record('congestion');
+      }else if(state)timer=setTimeout(sync,state.remaining+1);
+    }
+    sync();
+    if(ui.trafficCase()&&!ui.done)ui.focusStation(camera.id,'locate');
+  }
+  function gaugeChart(parent,model){
+    function svg(tag,attrs,text){
+      const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+      for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+      if(text!==undefined)node.textContent=text;
+      return node;
+    }
+    const readings=model.floodReadings;
+    const chart=svg('svg',{viewBox:'0 0 384 208',class:'gauge-chart',role:'img'});
+    chart.setAttribute('aria-label','河道西岸水位曲线，岸面刻度 '+model.bankGround+' 厘米。'+
+      readings.map(r=>r.time+'，'+r.level+' 厘米').join('。'));
+    parent.append(chart);
+    const x=i=>43+77*i,y=value=>155-(value-90)*2.8;
+    chart.append(svg('text',{x:8,y:18},'水位（cm）'));
+    for(const level of [90,100,110,120,130]){
+      const baseline=level===model.bankGround;
+      chart.append(svg('line',{x1:40,x2:360,y1:y(level),y2:y(level),class:baseline?'gauge-threshold':'gauge-grid'}),
+        svg('text',{x:32,y:y(level)+4,'text-anchor':'end'},level));
+    }
+    chart.append(svg('text',{x:358,y:y(model.bankGround)-6,'text-anchor':'end',class:'gauge-threshold-label'},'岸面 100 cm'));
+    chart.append(svg('polyline',{points:readings.map((r,i)=>x(i)+','+y(r.level)).join(' '),class:'gauge-trend'}));
+    readings.forEach((r,i)=>{
+      chart.append(svg('circle',{cx:x(i),cy:y(r.level),r:4,class:'gauge-point'}),
+        svg('text',{x:x(i),y:y(r.level)-9,'text-anchor':'middle',class:'gauge-value'},r.level),
+        svg('text',{x:x(i),y:178,'text-anchor':'middle'},r.time.slice(0,5)));
+    });
+    chart.append(svg('text',{x:195,y:199,'text-anchor':'middle'},'时间（每 10 分钟）'));
   }
   function flood(ui){
-    const model=ui.model;
-    const p=ui.main;
-    const {floodEvent,bankGround}=model;
-    el(p,'p','请选择已登记的水位传感器，再点选地图上的监测点，核对水尺和岸面刻度。也可以把设备拖到监测点。');
-    let selected=false;
-    const sensor=button(p,bank.device,()=>{selected=true;ui.chooseBank(true);ui.say('请点选'+bank.place+'监测点。');});
-    sensor.draggable=true;sensor.ondragstart=e=>{selected=true;ui.chooseBank(true);e.dataTransfer.setData('text/plain',bank.id);};
-    const target=button(p,bank.place+'监测点',()=>drop('site-'+bank.id));
-    target.ondragover=e=>e.preventDefault();target.ondrop=e=>{e.preventDefault();drop('site-'+bank.id,e.dataTransfer.getData('text/plain'));};
-    const readings=el(p,'div');
-    function draw(){
-      readings.replaceChildren();
-      el(readings,'p','该观测点岸面与河水直接连通，岸面对应本地水尺 '+bankGround+' cm 刻度。水面超过岸面时，两者的差值就是该点的积水深度。');
-      table(readings,['同一监测点','水尺读数'],[[floodEvent.time,floodEvent.level+' cm'],[floodEvent.offline,'-- · 设备离线']]);
-    }
-    function drop(id,drag){
-      if(id==='sensor-'+bank.id){sensor.click();return;}
-      if(!selected&&drag!==bank.id)return ui.say('请先选择水位传感器。');
-      if(id!=='site-'+bank.id)return ui.say('所选地点与水位传感器的安装记录不符。');
-      ui.record('match');selected=false;ui.chooseBank(false);draw();ui.say(bank.device+' · '+bank.place+'已匹配。');
-    }
-    ui.pick(drop);
-    if(ui.completed.has('match'))draw();
-    el(p,'small','教学阈值：积水深度为 0 cm 时正常，超过 0 至 10 cm 为轻度，超过 10 cm 为重度。每个时刻单独判定。');
-    const opts=['正常','轻度积水','重度积水','未知'].map(v=>[v,v]);
-    const first=appendChoice(p,floodEvent.time+' 积水等级',opts),second=appendChoice(p,floodEvent.offline+' 积水等级',opts);
-    if(ui.completed.has('level'))first.value='重度积水';
-    if(ui.completed.has('unknown'))second.value='未知';
-    first.onchange=()=>ui.record('level',{selected:false});
-    second.onchange=()=>ui.record('unknown',{selected:false});
-    button(p,'提交监测点等级',()=>{
-      if(!ui.completed.has('match'))return ui.say('请先把水位读数关联到河岸监测点。');
-      if(first.value!==model.judge('B',[model.depthAtBank(floodEvent.level)]).status||second.value!==model.judge('B',[null]).status)return ui.say('请按水尺与岸面刻度之差判级，并检查下一时刻是否有有效读数。');
-      ui.record('level');ui.record('unknown');ui.say(bank.place+' · '+floodEvent.time+' 重度积水，'+floodEvent.offline+' 未知。');
+    const inspect=button(ui.main,'河道西岸水位异常，查看详情',()=>{
+      ui.record('gauge');ui.focusStation(bank.id,'locate');sync();heading.focus({preventScroll:true});
     });
-  }
-  function certificate(ui){
-    const model=ui.model;
-    const d=modal(ui,'数字孪生工程师认证报告',true);
-    el(d,'h3','实验总成绩 100 / 100 分');
-    el(d,'p','综合复验 10 / 10 分');
-    table(d,['能力','完成记录'],[['数据采集','五台设备均已登记、关联并接入观测'],['清洗','温度极值处理、去重与秒级对齐'],['融合','已按地点和时刻关联观测，可逐条追溯来源'],['研判','火警、拥堵、积水各 4 / 4 分']]);
-    const r=ui.report();if(r){
-      const run=model.replay(r.id,r.missing);
-      el(d,'p',run.object+' · '+run.device+' · '+r.before+' → '+r.after);
-      table(d,['复验记录','观测'],[['缺测项',model.fields[r.id].find(([key])=>key===r.missing)[1]],['原始输入',JSON.stringify(run.input)],['重跑输入',JSON.stringify(run.altered)]]);
-      el(d,'blockquote',r.analysis);
-    }
-    button(d,'完成',()=>d.close());
-  }
-  function retest(ui){
-    const model=ui.model;
-    const p=ui.main,scenario=appendChoice(p,'测试场景',ids.map(id=>[id,sites[id].scene]));
-    const missing=appendChoice(p,'选择关键观测',[]);
-    let run;
-    const output=el(p,'p');
-    function clear(){
-      run=null;output.textContent='';for(const key of ['report','rerun','perturb'])ui.record(key,{selected:false});
-      ui.saveReport(null);ui.saveRetest(null);
-    }
-    scenario.onchange=()=>{clear();missing.replaceChildren();setChoiceOptions(missing,model.fields[scenario.value]||[]);};
-    missing.onchange=clear;
-    button(p,'将观测设为缺测 / 掉线',()=>{
-      if(!missing.value)return ui.say('请选择场景和一条关键观测。');
-      clear();ui.saveRetest({id:scenario.value,missing:missing.value});ui.record('perturb');output.textContent=missing.selectedOptions[0].textContent+' → --';
+    inspect.className='fire-action';
+    const detail=el(ui.main,'section',undefined,'flood-detail');
+    const heading=el(detail,'h3',bank.place+' · 水位过程线');heading.tabIndex=-1;
+    el(detail,'small',bank.device+' · '+bank.room);
+    gaugeChart(detail,ui.model);
+    const send=button(detail,'通知道路部门应急响应',()=>{
+      if(send.disabled)return;
+      ui.dispatchFlood();sync();ui.map.scrollIntoView({block:'nearest'});
     });
-    button(p,'重跑态势研判',()=>{
-      if(!ui.completed.has('perturb')||!missing.value)return ui.say('请先选择观测并设置缺测。');
-      calculate();ui.record('rerun');form();
-    });
-    function calculate(){
-      run=model.replay(scenario.value,missing.value);
-      const unit={A:' ℃',B:' cm 积水深度',C:' km/h'}[run.id];
-      const value=v=>v===null?'缺测':v+unit;
-      output.textContent=run.object+' · '+run.device+' · 重跑前 '+run.before+'（'+value(run.beforeValue)+'） → 重跑后 '+run.after+'（'+value(run.afterValue)+'）';
+    send.className='fire-action';
+    const status=el(ui.map,'output',undefined,'fire-dispatch-status');
+    status.setAttribute('aria-live','polite');
+    function sync(){
+      if(!ui.main.isConnected)return;
+      const start=ui.floodDispatchTime();
+      const reviewed=ui.completed.has('gauge')||Boolean(start);
+      inspect.hidden=reviewed;detail.hidden=!reviewed;
+      const state=start?ui.model.floodResponse(Date.now()-start):null;
+      ui.showFloodPhase(state?.id||(reviewed?'detail':'alert'));
+      send.disabled=Boolean(start)||ui.locked||ui.done;
+      status.hidden=!state?.label;status.textContent=state?.label||'';
+      if(start&&!ui.completed.has('dispatch'))ui.record('dispatch');
+      if(state?.id==='finished'){
+        if(!ui.completed.has('cordon'))ui.record('cordon');
+      }else if(state)setTimeout(sync,state.remaining+1);
     }
-    function form(){
-      if(!run)return ui.say('请先重跑研判。');
-      const d=modal(ui,'态势判断复验报告',true);
-      el(d,'p','缺测观测 · '+missing.selectedOptions[0].textContent);
-      el(d,'p',output.textContent);
-      const which=appendChoice(d,'记录测试场景',ids.map(id=>[id,sites[id].scene]));
-      const opts=['正常','火警候选','拥堵','畅通','重度积水','未知'].map(s=>[s,s]);
-      const before=appendChoice(d,'记录重跑前输出',opts),after=appendChoice(d,'记录重跑后输出',opts);
-      const label=el(d,'label','结合缺测观测与判定规则，解释结果为何改变或保持。');
-      const input=el(label,'textarea');input.rows=5;input.maxLength=1200;
-      const feedback=el(d,'p');feedback.setAttribute('role','status');
-      button(d,'提交报告',()=>{
-        const report={id:which.value,missing:run.missing,before:before.value,after:after.value,analysis:input.value.trim()};
-        if(report.id!==run.id||!model.validateReport(report)){feedback.textContent='请核对两次输出，并在分析中说明缺失项、判定规则和结果变化。';return;}
-        ui.saveReport(report);ui.record('report');d.close();ui.finishReport();
-      });
-    }
-    if(ui.retest&&ui.completed.has('perturb')&&model.replay(ui.retest.id,ui.retest.missing)){
-      scenario.value=ui.retest.id;
-      missing.replaceChildren();setChoiceOptions(missing,model.fields[scenario.value],ui.retest.missing);
-      output.textContent=missing.selectedOptions[0].textContent+' → --';
-      if(ui.completed.has('rerun'))calculate();
-    }
-    button(p,'填写复验报告',form);
-    if(ui.report()&&ui.completed.has('report'))button(p,'查看认证报告',()=>certificate(ui));
+    sync();
+    if(ui.completed.has('gauge')&&!ui.done)ui.focusStation(bank.id,'locate');
   }
-  const operations=[inspectLocations,bindDevices,stream,cleaning,video,fusion,fire,traffic,flood,retest];
+  const operations=[inspectLocations,bindDevices,stream,cleaning,video,fusion,fire,traffic,flood];
   function open(number,kit){
     const main=el(kit.body,'section',undefined,'obs-work');
     const msg=el(main,'p','','obs-status');msg.setAttribute('role','status');
@@ -759,16 +749,12 @@ globalThis.monitoringWork=(()=>{
     else if(number===15)video(ui);
     else if(number===16)fusion(ui);
     else if(number===17&&((!kit.locked&&!kit.done)||kit.dispatchTime()))fire(ui);
-    else if(number===18&&!kit.locked)traffic(ui);
+    else if(number===18&&((!kit.locked&&!kit.done)||kit.trafficCase()))traffic(ui);
+    else if(number===19&&!ui.model.legacyFlood)flood(ui);
     else if(kit.done||kit.locked){
-      el(main,'strong',number===11?'原设备部署记录':model.steps[number-11][2]);
-      if(number===20&&ui.report())button(main,'查看数字孪生工程师认证报告',()=>certificate(ui)).dataset.certificate='';
-      else table(main,['观测项','操作记录'],ui.model.evidence(number,[...kit.completed]));
+      el(main,'strong',number===11?'原设备部署记录':ui.model.steps[number-11][2]);
+      table(main,['观测项','操作记录'],ui.model.evidence(number,[...kit.completed]));
     }else operations[number-11](ui);
-    if(number!==17&&model.rubric[number]){
-      const rubric=el(main,'details');rubric.dataset.scoreStep=String(number);el(rubric,'summary','评分依据 · '+model.weights[number-1]+' 分');
-      table(rubric,['考核点','分值'],model.rubric[number].map(([,label,points])=>[label,points]));
-    }
     main.append(msg);
   }
   return {requirements,open};

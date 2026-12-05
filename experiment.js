@@ -9,7 +9,7 @@ globalThis.cityExperiment = (() => {
   const modules = [
     { id: 'city-twin', name: '数字孪生城市搭建环节', icon: '城', start: 1, end: 10, description: '从调查范围和测量控制开始，采集影像、核验模型，交付可查询的滨水街区。' },
     { id: 'data-fusion', name: '多源数据融合环节', icon: '融', start: 11, end: 16, description: '部署设备并关联空间对象，将温度、水位和视频观测清洗为三套业务数据集。' },
-    { id: 'situation-awareness', name: '智能态势感知数据处理环节', icon: '势', start: 17, end: 20, description: '研判建筑火警、交通拥堵和道路积水，移除一条关键观测后复验并提交报告。' },
+    { id: 'situation-awareness', name: '智能态势感知数据处理环节', icon: '势', start: 17, end: 20, description: '研判建筑火警、交通拥堵和道路积水，撰写实验报告。' },
   ];
   const materials = [
     ['cad', 'CAD 总平面图'],
@@ -327,11 +327,13 @@ globalThis.cityExperiment = (() => {
       delete next.flightSettings;
       delete next.appliedFlightSettings;
     }
-    if(number<=18)delete next.trafficDraft;
+    if(number<=19)delete next.floodDispatchAt;
+    if(number<=18){delete next.trafficDraft;delete next.trafficCase;}
     if(number<=17)delete next.fireDispatchAt;
     if(number<=16){delete next.fusionJournal;delete next.fusionPose;}
     delete next.retest;
     delete next.report;
+    delete next.writtenReport;
     if (number <= 13) { next.minute = 0;delete next.streamTime;delete next.streamPose; }
     return next;
   }

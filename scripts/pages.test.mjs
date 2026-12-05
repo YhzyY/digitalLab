@@ -134,6 +134,12 @@ test('production entry, private progress, resume, refresh, submit reconciliation
     stored.records[step.number-1] = {startTime:now-20000,endTime:now,minute:0,tasks:[],timeUsed:1,repeatCount:1};
   }
   db.prepare('UPDATE ilab_students SET attempt=? WHERE username=?').run(JSON.stringify(stored),'alice');
+  const screenshot='data:image/jpeg;base64,'+readFileSync(new URL('../assets/inspection/river-bank.jpg',import.meta.url)).toString('base64');
+  const writtenReport={principle:[{text:'空间定位'}],procedure:[{text:'读取水尺'},{image:screenshot},{text:'核对岸面刻度'}],reflection:[{text:'检查采样时间'}]};
+  const savedReport=JSON.stringify({operationId:randomUUID(),revision:stored.revision,draft:{...stored.draft,writtenReport}});
+  assert.ok(savedReport.length>64*1024);
+  assert.equal((await post('progress',savedReport)).status,200);
+  assert.deepEqual((await session(alice)).attempt.draft.writtenReport,writtenReport);
   assert.equal((await post('submit')).status,502);
   assert.equal((await post('submit')).status,200);
   assert.equal(uploads,1);

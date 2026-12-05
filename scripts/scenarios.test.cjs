@@ -74,7 +74,9 @@ test('sampling, aligned frames and scenario evidence follow the acquisition cloc
   assert.equal(model.clean(false,false)[0].time,'23:59:47.815');
   assert.deepEqual(model.vehicles.map(v=>v.time),['23:59:47','00:00:47','00:01:47']);
   assert.deepEqual(model.packages().C.windows,model.speedWindows());
-  assert.equal(model.floodEvent.time,'00:03:47');
+  assert.deepEqual(model.floodReadings.map(r=>r.time),['23:59:47','00:09:47','00:19:47','00:29:47','00:39:47']);
+  assert.deepEqual(model.floodReadings.map(r=>r.level),[95,102,108,115,130]);
+  assert.equal(model.floodEvent.time,'00:39:47');
   assert.deepEqual(model.trafficDraft({times:['00:00:47','08:01:00']}),{times:['00:00:47'],status:''});
   const answers=cityExperiment.steps.slice(0,13).map(step=>step.options[0][0]);
   assert.equal(cityExperiment.resetStepProgress({answers,streamTime:'23:59:47'},13).streamTime,undefined);
@@ -196,8 +198,9 @@ test('the registered devices remain the sources of the monitoring, cases and rep
   assert.equal(draft.B.depth,0);
   assert.equal(m.depthAtBank(115),15);
   assert.equal(m.depthAtBank(null),null);
-  assert.equal(m.replay('B','depth').input[0],115);
-  assert.equal(m.replay('B','depth').beforeValue,15);
+  assert.equal(m.replay('B','depth').input[0],130);
+  assert.equal(m.replay('B','depth').beforeValue,30);
+  assert.equal(m.forStartTime(m.baseTime,true).replay('B','depth').beforeValue,15);
   assert.ok(draft.C.windows.every(w=>w.station===devices[3].id));
   const evidence=Array.from({length:10},(_,i)=>m.evidence(i+11,cityInspection.criteria));
   assert.doesNotMatch(JSON.stringify([evidence,m.steps,m.fields,draft]),/教学楼|隧道|中山路|L1|L2/);

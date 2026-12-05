@@ -8,6 +8,8 @@ require('./ilab.cjs');
 vm.runInThisContext(fs.readFileSync(path.join(__dirname,'../assets/vendor/three.r186.min.js'),'utf8'));
 require('../traffic.js');
 require('../fire-scene.js');
+require('../traffic-incident.js');
+require('../flood-incident.js');
 require('../scenario-scene.js');
 require('../city-simulation.js');
 
@@ -59,4 +61,64 @@ test('straight road travel follows the right-hand marked lane centers in both ax
     }
   }
   assert.equal(directions.size,4);
+});
+
+test('the intersection drill holds its queue, admits the patrol and releases the lanes in order',()=>{
+  const scene=new THREE.Scene(),site=cityScenarios.sites.C.station;
+  const outline=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial());
+  const incident=createTrafficIncident(scene,site,outline);
+  const start=50000,view={number:18,trafficPhase:'alert'};
+  assert.equal(incident.update(view,start).queue.length,0);
+  assert.ok(outline.visible);
+  view.trafficPhase='detail';
+  const stopped=incident.update(view,start).queue.map(c=>c.x);
+  assert.equal(stopped.length,18);
+  const patrol=scene.getObjectByName('traffic-police');
+  assert.equal(patrol.visible,false);
+  view.trafficCase={stage:'evidence',dispatchedAt:start};
+  const times=Object.fromEntries(cityScenarios.trafficPhases.map((phase,i,phases)=>
+    [phase.id,start+phases.slice(0,i).reduce((n,p)=>n+p.duration,0)]));
+  function at(phase,ms=0){view.trafficPhase=phase;return incident.update(view,times[phase]+ms);}
+  at('respond');const entry=patrol.position.x;
+  at('treat');const parked=patrol.position.x;
+  assert.ok(patrol.visible&&parked<entry);
+  assert.deepEqual(at('treat',3000).queue.map(c=>c.x),stopped);
+  assert.equal(patrol.position.x,parked);
+  const departing=at('control',2000).queue;
+  assert.ok(departing[0].x>stopped[0]);
+  assert.equal(outline.visible,false);
+  assert.equal(patrol.position.x,parked);
+  at('cleanup',2800);assert.ok(patrol.position.x<parked);
+  assert.equal(at('cleanup',5000),null);
+  assert.equal(scene.getObjectByName('junction-incident').visible,false);
+  assert.deepEqual(cityScenarios.trafficPhases.map(p=>p.label),
+    ['通知交警中','交警已出警','交警处理中','拥堵已缓解','后续清理中']);
+});
+
+test('river flooding surrounds the monitored banks and leaves tape on both roads after the crew exits',()=>{
+  const scene=new THREE.Scene(),map=citySurveyMap,station=cityScenarios.sites.B.station;
+  const drill=createFloodIncident(scene,station),view={number:19,floodPhase:'alert'};
+  const root=scene.getObjectByName('river-flood-response'),water=scene.getObjectByName('overbank-water');
+  const cordons=scene.getObjectByName('bank-cordons'),crew=scene.getObjectByName('road-crew');
+  drill.update(view,100);assert.ok(root.visible&&!water.visible&&!cordons.visible);
+  view.floodPhase='detail';drill.update(view,100);assert.ok(water.visible&&!cordons.visible);
+  const surface=water.geometry.attributes.position;
+  for(const z of [-75,0,75]){
+    const row=(z-map.extent.minZ)*6;
+    assert.ok(surface.getX(row)<map.leftBank(z)-7);
+    assert.ok(surface.getX(row+5)>map.rightBank(z)+5);
+  }
+  view.floodDispatchAt=1000;
+  drill.update(view,3500);assert.ok(crew.visible);
+  const tape=cordons.children.filter(m=>m.isMesh&&!m.isInstancedMesh);
+  const initialLengths=tape.map(m=>m.scale.x);
+  drill.update(view,10000);
+  assert.ok(tape.every((m,i)=>m.scale.x>initialLengths[i]));
+  drill.update(view,18000);
+  assert.ok(cordons.visible&&water.visible&&!crew.visible);
+  for(const m of tape){
+    assert.ok(map.roadsZ.every(z=>Math.abs(m.position.z-z)-m.scale.x/2>=7.59));
+  }
+  assert.equal(new Set(tape.map(m=>m.position.x)).size,2);
+  drill.update({number:20},19000);assert.equal(root.visible,false);
 });

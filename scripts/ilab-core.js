@@ -4,6 +4,7 @@ function createIlabCore({ createHash, randomUUID }) {
   const { modules, steps, times, result, importedMaterials, surveyPointsInBounds, surveyRows, surveyLimit, normalizeFlightSettings, coverageCasesForBounds, alignmentControls, controlsCanLocate } = globalThis.cityExperiment;
   const { requirements } = globalThis.cityFieldwork;
   const curriculumVersion = 'v2.5';
+  const priorReportRubric = [['perturb','案例与缺测条件',2],['rerun','记录前后输出',2],['report','数据与规则分析',3],['report','可复现的复验记录',3]];
 
   class LabError extends Error {
     constructor(message, status = 400, code = null) {
@@ -141,7 +142,6 @@ function createIlabCore({ createHash, randomUUID }) {
     const report=draft.report && cityScenarios.validateReport(draft.report) ? {
       id:draft.report.id, missing:draft.report.missing, before:draft.report.before, after:draft.report.after, analysis:draft.report.analysis.trim(),
     } : null;
-    if (action?.step===20&&!report) throw new LabError('请完成并提交有效的复验报告。');
     const previous = attempt.draft.answers;
     const answers = [...draft.answers];
     const minute = Number.isInteger(draft.minute) && draft.minute >= 0 && draft.minute < times.length ? draft.minute : 0;
@@ -166,6 +166,15 @@ function createIlabCore({ createHash, randomUUID }) {
     const changed = action && action.step <= previous.length &&
       (answers[action.step - 1] !== previous[action.step - 1] || geometryChanged || flightChanged);
     const lastAccessible = changed ? action.step : Math.min(answers.length + 1, steps.length);
+    let writtenReport;
+    if(lastAccessible===20 && (draft.writtenReport ?? attempt.draft.writtenReport)){
+      try { writtenReport=cityReportData.read(draft.writtenReport ?? attempt.draft.writtenReport); }
+      catch(error){ throw new LabError(error.message); }
+    }
+    // A queued save from the former retest page can still carry its original evidence.
+    const reportMarks = draft.tasks?.[20];
+    const priorReport = report && Array.isArray(reportMarks) && ['perturb','rerun','report'].every(id=>reportMarks.includes(id));
+    if (action?.step===20 && !writtenReport && !priorReport) throw new LabError('请保存实验报告。');
     const surveyPoints = lastAccessible >= 4 ? surveyPointsInBounds(draft.surveyPoints ?? attempt.draft.surveyPoints, bounds) : [];
     if (action?.step === 4 && answers[3] === 'field' && surveyPoints.length !== surveyLimit * 2) {
       throw new LabError('请先布设 3 个控制点和 3 个检查点。');
@@ -182,11 +191,12 @@ function createIlabCore({ createHash, randomUUID }) {
       const marks = draft.tasks?.[step.number];
       const legacyCoverage = step.number === 6 && ['bank','corner'].includes(answers[5]);
       const legacyInventory=step.number===11 && previous.length>=11 && action?.step!==11 && Array.isArray(marks) && ['A','B','C'].every(id=>marks.includes(id)) && !marks.some(id=>cityInspection.criteria.includes(id));
-      const expected = legacyInventory ? ['A','B','C'] : step.number === 6
+      const legacyFlood=step.number===19&&previous.length>=19&&attempt.records[18]?.tasks?.includes('unknown');
+      const expected = step.number===20 && priorReport ? ['perturb','rerun','report'] : legacyFlood ? ['match','level','unknown'] : legacyInventory ? ['A','B','C'] : step.number === 6
         ? (legacyCoverage ? ['supplement'] : coverageCasesForBounds(bounds))
         : step.number === 7 && ['control','position'].includes(answers[6]) ? ['matching']
         : (requirements[step.number] || []).map(([id]) => id);
-      const completed = step.number === 2 ? importedMaterials(marks, previous[1])
+      const completed = step.number===20 && !priorReport && writtenReport && action?.step===20 ? ['written'] : step.number === 2 ? importedMaterials(marks, previous[1])
         : step.number===11 && Array.isArray(marks) ? [...new Set(marks)].filter(id=>expected.includes(id) && (!id.startsWith('logged-')||marks.includes(id.replace('logged-','found-'))))
         : Array.isArray(marks) ? expected.filter(id => marks.includes(id)) : [];
       if (step.number === action?.step && completed.length !== expected.length) {
@@ -220,7 +230,7 @@ function createIlabCore({ createHash, randomUUID }) {
       const elapsed = Math.max(1, Math.ceil((now - started) / 1000));
       attempt.records.length = answers.length;
       attempt.records[index] = {
-        ...(action.step===20 ? {report} : {}),
+        ...(action.step===20 && priorReport ? {report} : {}),
         startTime: old?.startTime ?? started, endTime: now, minute, tasks: tasks[action.step] || [],
         timeUsed: (old?.timeUsed ?? 0) + elapsed, repeatCount: (old?.repeatCount ?? 0) + 1,
       };
@@ -231,13 +241,16 @@ function createIlabCore({ createHash, randomUUID }) {
     const streamPose=lastAccessible>=13&&cityExperiment.streamPose(draft.streamPose);
     const fusionPose=lastAccessible>=16&&cityExperiment.streamPose(draft.fusionPose);
     const fusionJournal=lastAccessible>=16?cityScenarios.normalizeFusionJournal(draft.fusionJournal):[];
+    const trafficCase=lastAccessible>=18&&cityScenarios.normalizeTrafficCase(draft.trafficCase);
     const trafficDraft=lastAccessible>=18&&cityScenarios.forStartTime(streamTime).trafficDraft(draft.trafficDraft);
     attempt.draft = { stepVersion: 2, answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
       ...(streamTime?{streamTime}:{}),
       ...(streamPose?{streamPose}:{}),
       ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
       ...(lastAccessible>=17&&cityScenarios.validDispatch(draft.fireDispatchAt)?{fireDispatchAt:draft.fireDispatchAt}:{}),
-      ...(trafficDraft?{trafficDraft}:{}),
+      ...(lastAccessible>=19&&cityScenarios.validDispatch(draft.floodDispatchAt)?{floodDispatchAt:draft.floodDispatchAt}:{}),
+      ...(trafficDraft?{trafficDraft}:{}),...(trafficCase?{trafficCase}:{}),
+      ...(writtenReport?{writtenReport}:{}),
       ...(lastAccessible>=20&&report?{report}:{}),
       ...(lastAccessible>=20&&cityScenarios.replay(draft.retest?.id,draft.retest?.missing)?{retest:{id:draft.retest.id,missing:draft.retest.missing}}:{}),
       ...(lastAccessible >= 10 ? {objectAssets:globalThis.cityRegistry.normalize(draft.objectAssets ?? attempt.draft.objectAssets,bounds)} : {}),
@@ -246,9 +259,9 @@ function createIlabCore({ createHash, randomUUID }) {
     };
   }
 
-  function buildResult(attempt, username, appid, title = '孪生城市多源数据融合与智能态势感知虚拟仿真实验') {
+  function buildResult(attempt, username, appid, title = '数字孪生城市多源数据融合与智能态势感知虚拟仿真实验') {
     const { draft, records } = attempt;
-    const observations=cityScenarios.forStartTime(draft.streamTime);
+    const observations=cityScenarios.forAttempt(draft);
     if (draft.answers.length !== steps.length || records.length !== steps.length || steps.some((_, index) => !records[index])) {
       throw new LabError('请完成全部 ' + steps.length + ' 步后再提交。');
     }
@@ -261,7 +274,7 @@ function createIlabCore({ createHash, randomUUID }) {
       const { minute, tasks, report, ...record } = records[index];
       const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
       const maxScore = cityScenarios.weights[index];
-      const rubric=cityScenarios.rubric[number];
+      const rubric=number===20 && tasks.includes('rerun') ? priorReportRubric : observations.rubric[number];
       const score=rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore;
       return {
         seq: number, title, ...record, expectTime: 60, maxScore, score, evaluation: '已完成',
@@ -271,8 +284,10 @@ function createIlabCore({ createHash, randomUUID }) {
           ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
           ...(number>=11&&number<=19 ? {observations:observations.evidence(number,tasks)}:{}),
           ...(number===13&&draft.streamTime?{streamTime:draft.streamTime}:{}),
-          ...(number===20 && report ? {report:{...cityScenarios.replay(report.id,report.missing),...report}}:{}),
+          ...(number===20 && report ? {report:{...observations.replay(report.id,report.missing),...report}}:{}),
           ...(number===16 ? {datasets:observations.packages(),fusion:observations.fusionResult(draft.fusionJournal)}:{}),
+          ...(number===19&&draft.floodDispatchAt?{floodDispatchAt:draft.floodDispatchAt,readings:observations.floodReadings}:{}),
+          ...(number===18&&draft.trafficCase?.dispatchedAt?{trafficCase:draft.trafficCase,collisionVehicles:observations.collisionVehicles}:{}),
           ...(number===17&&draft.fireDispatchAt?{fireDispatchAt:draft.fireDispatchAt,fireReadings:observations.fireReadings}:{}),
           ...(number === 10 ? {objectAssets:draft.objectAssets||[]} : {}),
           ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },

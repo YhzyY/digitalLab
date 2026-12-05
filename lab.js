@@ -123,13 +123,15 @@ function restore(earlierKey) {
     if(answers.length<data.answers.length&&answers.length>=10){
       const keep=values=>Object.fromEntries(Object.entries(values||{}).filter(([n])=>Number(n)<=answers.length));
       data.tasks=keep(data.tasks);data.choices=keep(data.choices);
-      delete data.retest;delete data.report;
+      delete data.retest;delete data.report;delete data.writtenReport;
     }
     session = {
       stepVersion: 2, streamTime:cityScenarios.validTime(data.streamTime)?data.streamTime:undefined,streamPose:cityExperiment.streamPose(data.streamPose),
       fusionPose:cityExperiment.streamPose(data.fusionPose),fusionJournal:cityScenarios.normalizeFusionJournal(data.fusionJournal),
       fireDispatchAt:cityScenarios.validDispatch(data.fireDispatchAt)?data.fireDispatchAt:undefined,
-      trafficDraft:cityScenarios.forStartTime(data.streamTime).trafficDraft(data.trafficDraft), report:data.report || null, retest:data.retest || null, answers,
+      trafficCase:cityScenarios.normalizeTrafficCase(data.trafficCase),
+      floodDispatchAt:cityScenarios.validDispatch(data.floodDispatchAt)?data.floodDispatchAt:undefined,
+      trafficDraft:cityScenarios.forStartTime(data.streamTime).trafficDraft(data.trafficDraft), writtenReport:data.writtenReport, report:data.report || null, retest:data.retest || null, answers,
       purposes: cityExperiment.purposes.filter(([id]) => Array.isArray(data.purposes) && data.purposes.includes(id)).map(([id]) => id),
       tasks: data.tasks || {}, bounds: data.bounds || null, pendingBounds: data.pendingBounds || null,
       choices: data.choices && typeof data.choices === 'object' ? data.choices : {},
@@ -180,7 +182,7 @@ function renderHome() {
   root.innerHTML = `<header class="header"><div class="container topbar"><a href="#home" class="brand"><span>LAB</span>数字孪生城市实验室</a><a href="#modules">实验模块 ↓</a></div></header>
   <main class="container">
     <section class="hero"><div class="hero-copy"><h1>数字孪生城市<br>虚拟仿真实验</h1>
-    <p>从航拍底图圈定测区，重建滨水街区，接入温度、水位与视频观测，在三个业务场景中研判并复验。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
+    <p>从航拍底图圈定测区，重建滨水街区，接入温度、水位与视频观测，在三个业务场景中研判并记录实验结果。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
     <figure class="hero-preview"><img src="assets/city.webp" width="1360" height="870" alt="带建筑纹理、绿化和道路标线的教学街区俯视图"><figcaption>搭建完成后的样例街区</figcaption></figure></section>
     <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '本校实验 · 同一浏览器自动恢复进度'}</p>
     ${session.answers.length ? '<button type="button" id="restart">从空场景重做</button>' : ''}</div></div>
@@ -216,7 +218,7 @@ function renderHome() {
 }
 
 function downloadResults() {
-  const observations=cityScenarios.forStartTime(session.streamTime);
+  const observations=cityScenarios.forAttempt(session);
   const evidence = session.answers.map((answer, index) => ({
     step: index + 1,
     task: steps[index].title,
@@ -225,7 +227,7 @@ function downloadResults() {
       time,...result(index+1,session.answers.slice(0,index+1),minute,session.surveyPoints),
     }))} : {tasks:session.tasks[index+1],observations:observations.evidence(index+1,session.tasks[index+1]),points:cityScenarios.weights[index]}),
   }));
-  const data = JSON.stringify({ dataset: '滨水街区测绘实验', bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
+  const data = JSON.stringify({ dataset: '滨水街区测绘实验', bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, ...(session.trafficCase?.dispatchedAt?{trafficResponse:{...session.trafficCase,vehicles:observations.collisionVehicles}}:{}), writtenReport:session.writtenReport, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
   const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -276,21 +278,30 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   const flightDirty = () => isFlight && Object.keys(appliedFlight).some(id => flightSettings[id] !== appliedFlight[id]);
   const isDirty = () => done && (chosen !== session.answers[number - 1] || scopePending || flightDirty());
   const scenario = number >= 11 && !blocked;
-  const saveAndAdvance = scenario && number <= 16;
-  let pickScenario=()=>{},stationFocus=null,choosingBank=false,fireIncident=null;
+  const isReport = scenario && number === 20;
+  const saveAndAdvance = scenario && number <= 19;
+  let pickScenario=()=>{},stationFocus=null,fireIncident=null,trafficPhase=null,floodPhase=null;
   const initialPose=number===14?session.streamPose:number>=16&&number<=19?session.fusionPose:undefined;
   if(initialPose?.stationId)stationFocus={id:initialPose.stationId,mode:'locate'};
   let onlineCount=null;
-  const observations=scenario?cityScenarios.forStartTime(session.streamTime):null;
+  const observations=scenario?cityScenarios.forAttempt(session):null;
   const required = cityFieldwork.requirements[number].filter(([id]) =>
     !isCoverage || cityExperiment.coverageCasesForBounds(surveyBounds).includes(id)
   );
   const completed = new Set(isSources ? importedMaterials(session.tasks?.[number], done) : session.tasks?.[number] || []);
+  // An unfinished attempt may contain selections from the earlier two-reading exercise.
+  if(number===19&&!done)for(const id of ['match','level','unknown'])completed.delete(id);
   const tasksDone = () => required.every(([id]) => completed.has(id)) &&
     (number !== 1 || Boolean(session.purposes?.length));
   let capturingFlight = false;
-  const canApply = () => saveAndAdvance ? done || (!locked && tasksDone())
-    : !(scenario&&done) && (number!==17||fireIncident?.phase==='finished') && !locked && !capturingFlight && Boolean(chosen) && (isFlight || tasksDone());
+  const canApply = () => {
+    if (scenario && done) return saveAndAdvance;
+    if (locked || capturingFlight || !chosen) return false;
+    if (number === 17 && fireIncident?.phase !== 'finished') return false;
+    if (number === 18 && trafficPhase !== 'finished') return false;
+    if (number === 19 && floodPhase !== 'finished') return false;
+    return isFlight || tasksDone();
+  };
   const applyText = () => saveAndAdvance ? '保存并进入下一步' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '开始飞行采集' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
   const nextNumber = number + 1;
   const nextModule = modules.find(item => nextNumber >= item.start && nextNumber <= item.end);
@@ -302,12 +313,13 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   const hasDraft = () => !scenario && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry && !blocked && !locked &&
     (!done || isDirty()) && step.options.some(([id]) => id === chosen);
   const showingDraft = hasDraft();
+  const stepIntro = `<div class="step-count">第 ${number} 步 · 共 ${steps.length} 步</div><h2>${step.title}</h2>${step.description ? `<p>${step.description}</p>` : ''}`;
   root.innerHTML = `<header class="header training"><div class="container topbar">
     <a href="#home">← 返回首页</a><h1>${module.name}</h1>
     <button type="button" class="reset-step" id="reset-step"${locked || blocked ? ' disabled' : ''}>重置本步骤</button>
     <span class="save" role="status" data-ilab-save${syncError || !saved ? '' : ' hidden'}>${syncError || (!saved ? syncLabel() : '')}</span>
     ${remote ? '<button type="button" id="retry-save" hidden>重试保存</button>' : ''}</div></header>
-  <main class="container workspace">
+  <main class="container workspace${isReport ? ' report-workspace' : ''}">
     <nav class="step-nav" aria-label="本模块步骤"><ol>${currentSteps.map(item => {
       const completed = item.number <= progress;
       return `<li><button type="button" data-step="${item.number}"${canView(item.number) ? '' : ' disabled'}${item.number === number ? ' aria-current="step"' : ''}
@@ -315,26 +327,25 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         <span class="step-badge"${completed ? ' aria-hidden="true"' : ''}>${completed ? '✓' : item.number}</span>
         <span>${item.title}</span></button></li>`;
     }).join('')}</ol></nav>
-    <section class="map" aria-label="教学样例街区">
+    ${isReport ? `<section class="controls report-sheet" aria-label="撰写实验报告">${stepIntro}<div id="written-editor"></div></section>` : `<section class="map" aria-label="教学样例街区">
       <div class="map-head"><strong>教学样例街区</strong>${isSources || isReference ? '<div class="source-views" role="group" aria-label="资料视图"></div>' : ''}${showingDraft && !isFlight ? '<span class="draft-label">浅红色 · 尚未应用</span>' : ''}${scenario&&(number>16||session.tasks[16]?.includes('packages'))?'<strong class="obs-ready">● 任务就绪</strong>':''}<span data-testid="stage">场景阶段 ${stage} / ${steps.length}</span></div>
       <div id="city-mount"></div><p id="operation-feedback" role="status" hidden></p>
       ${scenario || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<div class="timeline"><strong>观测时间</strong>${Math.max(stage, showingDraft ? number : 0) < 13 ?
         '<span class="time-hint">接入观测后可回放</span>' : `<div>${times.map((time, minute) =>
           `<button type="button" data-minute="${minute}" aria-pressed="${minute === session.minute}">${time}</button>`).join('')}</div>`}</div>`}
-    </section>
-    <aside class="controls" aria-label="训练操作">
-      <div class="step-count">第 ${number} 步 · 共 ${steps.length} 步</div>
-      <h2>${step.title}</h2><p>${step.description}</p>
-      ${blocked ? `<div class="control-group"><p>请先完成前序搭建。当前场景显示你已完成的阶段。</p>
+    </section>`}
+    <aside class="controls${isReport ? ' report-guide' : ''}" aria-label="${isReport ? '实验报告撰写要求' : '训练操作'}">
+      ${isReport ? '<h2>实验报告撰写要求</h2><div id="written-guide"></div>' : stepIntro}
+      ${isReport && !done ? '' : blocked ? `<div class="control-group"><p>请先完成前序搭建。当前场景显示你已完成的阶段。</p>
         <a class="button" href="${moduleLink(waitModule)}">继续第 ${progress + 1} 步 →</a></div>` :
         `<div class="control-group">
           ${scenario || isPhoto || isSources || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
           <select id="choice"${locked ? ' disabled' : ''}></select>`}
-          <div id="workbench"></div>
-          ${isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
+          ${isReport ? '' : '<div id="workbench"></div>'}
+          ${isReport || isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
             ${isFlight ? '<span class="source-fill" aria-hidden="true"></span><span data-flight-label>' + applyText() + '</span>' : applyText()}</button>`}
           ${isFlight ? '<div id="flight-status"></div>' : ''}
-          ${isReference || isFieldSurvey || isFlight || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
+          ${isReport || isReference || isFieldSurvey || isFlight || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
           ${done && nextModule && number<11 && (!isFieldSurvey || completed.has('control')) && (!isRegistry || ['building','bridge'].every(kind=>session.objectAssets?.some(asset=>asset.kind===kind))) && (!showingDraft || isFlight) ? `<button type="button" class="button secondary" id="next"${showingDraft ? ' hidden' : ''}>下一步 →</button>` : ''}
           ${done && !showingDraft && number === steps.length ? '<button type="button" class="button secondary" id="export">导出实验结果</button>' : ''}
           ${remote && done && !showingDraft && number === steps.length ? `<div class="control-group">
@@ -361,13 +372,13 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   });
   if (choiceSelect) setChoiceOptions(choiceSelect, step.options, chosen);
   revealCurrentStep();
-  const mount = root.querySelector('#city-mount');
+  const mount = root.querySelector(isReport ? '#written-editor' : '#city-mount');
   const at = minute => {
     const aligning=isAlignment||isReconstruction||isQuality||isRegistry;
     return {
       ...(aligning ? visual(view.slice(0,6).concat(isAlignment?chosen:session.answers[6]),minute,surveyPoints)
         : hasDraft() ? previewVisual(view,[...view.slice(0,number-1),chosen],minute,surveyPoints) : visual(view,minute,surveyPoints)),
-      scenario: scenario ? {number,tasks:session.tasks,retest:session.retest,stationFocus,onlineCount,initialPose,choosingBank,fireIncident,fireEvent:observations.fireEvent,floodEvent:observations.floodEvent} : null,
+      scenario: scenario ? {number,tasks:session.tasks,retest:session.retest,stationFocus,onlineCount,initialPose,floodPhase,floodDispatchAt:session.floodDispatchAt,fireIncident,trafficPhase,trafficCase:session.trafficCase,fireEvent:observations.fireEvent,floodEvent:observations.floodEvent} : null,
       bounds: displayBounds,
       surveyPoints: isFlight || aligning ? [] : surveyPoints,
       aligning,
@@ -385,11 +396,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   function pickSceneTarget(id,...args){
     if(number>=13&&number<=19&&id.startsWith('sensor-')){
       focusStation(id.slice(7),'locate');
-      if(number===16||(number===19&&id==='sensor-'+observations.sites.B.station.id))pickScenario(id,...args);
+      if(number===16)pickScenario(id,...args);
     }else pickScenario(id,...args);
   }
   function drawScene() {
-    if (!isPhoto && !isReference && !isCoverage) city.update(at(session.minute), pickSceneTarget, 'training', road);
+    if (!isReport && !isPhoto && !isReference && !isCoverage) city.update(at(session.minute), pickSceneTarget, 'training', road);
   }
   function setMinute(minute) {
     if (minute !== session.minute) {
@@ -449,14 +460,21 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       locked,
       photoUrl,
       done, map:mount,
-      trafficDraft:session.trafficDraft,
-      saveTrafficDraft:value=>{session.trafficDraft=value;save();},
-      retest:session.retest,
-      saveRetest:value=>{session.retest=value;save();drawScene();},
-      finishReport:()=>{applyStep();root.querySelector('[data-certificate]')?.click();}, pick:callback=>{pickScenario=callback;},
+      trafficCase:()=>session.trafficCase,
+      saveTrafficCase(value){
+        if(locked||done||!mount.isConnected)return;
+        session.trafficCase=observations.normalizeTrafficCase(value);save();
+      },
+      showTrafficPhase(phase){trafficPhase=phase;drawScene();updateApplyState();},
+      pick:callback=>{pickScenario=callback;},
       focusStation,
       focusedStation:()=>stationFocus?.id,
-      chooseBank:active=>{choosingBank=active;drawScene();},
+      floodDispatchTime:()=>session.floodDispatchAt,
+      dispatchFlood(){
+        if(locked||done||session.floodDispatchAt||!mount.isConnected)return;
+        session.floodDispatchAt=Date.now();save();
+      },
+      showFloodPhase(phase){floodPhase=phase;drawScene();updateApplyState();},
       dispatchTime:()=>session.fireDispatchAt,
       dispatchFire(){
         if(locked||session.fireDispatchAt||!mount.isConnected)return;
@@ -501,8 +519,6 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       },
       setOnlineCount(count){onlineCount=count;drawScene();updateApplyState();},
       showStreamOverview(){stationFocus=null;drawScene();city.showStreamOverview();},
-      report:()=>session.report,
-      saveReport:value=>{session.report=value;save();},
       attachCamera: canvas => city?.attachCamera(canvas) };
   }
   if (isPhoto) {
@@ -534,7 +550,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         render('测区已圈定。应用后，后续模型将按此边界生成。');
       }
     });
-  } else if (!isReference && !isCoverage) {
+  } else if (!isReport && !isReference && !isCoverage) {
     city ??= createCityView();
     city.root.hidden = false;
     mount.append(city.root);
@@ -631,13 +647,39 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       finish(id) { applyStep(id); },
     });
   }
-  if (!blocked) {
+  if (!blocked && !isReport) {
     updateApplyState();
     const body = root.querySelector('#workbench');
     if (scenario) monitoringWork.open(number, kit(body));
     else if (isFlight || (chosen && !locked && !isPhoto && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry)) {
       surveyWork.open(number, kit(body));
     }
+  }
+  if (isReport) {
+    mountWrittenReport({
+      editor:mount, guide:root.querySelector('#written-guide'), initial:session.writtenReport,
+      locked, message, retest:()=>session.report, model:observations,
+      async persist(report) {
+        const finish = session.answers.length===19;
+        const previousTasks=session.tasks[20];
+        session.writtenReport=report;
+        if(finish){
+          session.tasks[20]=['written'];
+          session.answers.push(chosen);
+        }
+        save(finish ? stepClock : undefined);
+        if(remote ? !await flush() : !saved){
+          if(finish&&!remote){
+            session.answers.length=19;
+            session.tasks[20]=previousTasks;
+          }
+          throw new Error(remote ? (syncError || '同步失败，请重试保存。') : '浏览器未能保存报告，可先导出 PDF 保留内容。');
+        }
+        const text='实验报告已保存。';
+        if(!done && session.answers.length===20 && mount.isConnected)render(text);
+        return text;
+      }
+    });
   }
   if (remote) {
     root.querySelector('[data-ilab-save]').textContent = syncLabel();
@@ -711,9 +753,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       if(number<13){delete session.streamTime;delete session.streamPose;}
       if(number<16){delete session.fusionJournal;delete session.fusionPose;}
       if(number<17)delete session.fireDispatchAt;
-      if(number<18)delete session.trafficDraft;
+      if(number<19)delete session.floodDispatchAt;
+      if(number<18){delete session.trafficDraft;delete session.trafficCase;}
       delete session.retest;
       delete session.report;
+      delete session.writtenReport;
       if (number < 4) session.surveyPoints = [];
       if (number < 10) delete session.objectAssets;
       if (number < 5) {

@@ -169,3 +169,19 @@
 @media (prefers-reduced-motion:reduce){
   .map.fire-alert-frame {animation:none;box-shadow:0 0 0 3px #c4544d}
 }
+
+.traffic-detail [hidden],.traffic-detail[hidden] {display:none}
+.traffic-detail small {display:block;color:#52645e;line-height:1.5;margin:5px 0}
+.collision-photos {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.collision-photos figure {margin:0;min-width:0}
+.collision-photos img {width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:5px}
+.collision-photos figcaption span {display:block;font-size:13px}
+
+.gauge-chart {display:block;width:100%;height:auto;background:#f7faf9;border:1px solid #d7e3dd;border-radius:8px}
+.gauge-chart text {font:12px system-ui,sans-serif;fill:#405950;font-variant-numeric:tabular-nums}
+.gauge-grid {stroke:#d6e2dd}
+.gauge-threshold {stroke:#a05d20;stroke-width:1.5;stroke-dasharray:5 4}
+.gauge-chart .gauge-threshold-label {fill:#884c17}
+.gauge-trend {fill:none;stroke:#186f94;stroke-width:3;stroke-linejoin:round}
+.gauge-point {stroke:#186f94;stroke-width:2;fill:white}
+.gauge-chart .gauge-value {font-weight:700;fill:#175571}

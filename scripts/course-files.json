@@ -1,4 +1,5 @@
 [
+  "report-data.js",
   "scope.js",
   "registry-data.js",
   "inspection.js",

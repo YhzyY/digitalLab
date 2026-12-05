@@ -11,6 +11,7 @@ const cookie = 'city_ilab';
 const sessionSeconds = 7 * 24 * 3600;
 const fileLimit = 5 * 1024 * 1024;
 const staticFiles = new Set([
+  'report-data.js', 'report-editor.js', 'report-pdf.js', 'report.css', 'traffic-incident.js', 'flood-incident.js',
   'index.html', 'lab.js', 'lab.css', 'survey-work.js', 'survey-work.css', 'monitoring-work.js',
   'reconstruction-renderer.js', 'quality-work.js', 'registry-data.js', 'registry-scene.js', 'registry-work.js',
   'inspection.js', 'scenarios.js', 'fire-scene.js', 'scenario-scene.js', 'scope.js', 'engineering-maps.js', 'source-materials.js', 'reference-work.js', 'field-survey.js', 'coverage-work.js', 'alignment-scene.js', 'alignment-work.js', 'survey-plan.js', 'survey-map.js', 'survey-map.css', 'fieldwork.js', 'fieldwork.css', 'city-view.js', 'city-simulation.js', 'traffic.js', 'experiment.js',
@@ -61,7 +62,7 @@ async function readBody(req, limit = 64 * 1024) {
 }
 
 async function readJson(req) {
-  const body = await readBody(req);
+  const body = await readBody(req, globalThis.cityReportData.requestLimit);
   try { return JSON.parse(body.toString('utf8')); }
   catch { throw new LabError('请求格式不正确。'); }
 }
