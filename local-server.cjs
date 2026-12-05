@@ -106,6 +106,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
     const auth = await client.exchange(ticket);
     const key = client.appid + ':' + auth.un;
     const student = state.students[key] ||= { key, username: auth.un, attempts: [] };
+    student.dis = auth.dis;
     currentAttempt(student.attempts);
     if (student.credentials?.original !== auth.access_token) {
       student.credentials = { original: auth.access_token, current: auth.access_token, expiresAt: auth.expires_time, count: 0 };
@@ -134,7 +135,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
       if (attempt !== previous) store.save();
     }
     if (req.method === 'GET' && url.pathname === '/api/ilab/session') {
-      return json(res, 200, { connected: Boolean(student), attempt: attempt ? summary(attempt) : null });
+      return json(res, 200, { connected: Boolean(student), ...(student ? {dis:student.dis || ''} : {}), attempt: attempt ? summary(attempt) : null });
     }
     if (!student) throw new LabError('请通过实验空间的「我要做实验」进入。', 401);
     if (url.searchParams.get('originId') !== attempt.originId) throw new LabError('本页实验记录已变更，请刷新页面。', 409);

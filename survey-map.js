@@ -45,7 +45,8 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
   const status = controls.querySelector('output');
   const actions = controls.querySelector('.survey-photo__actions');
   const help = controls.querySelector('.survey-photo__help');
-  surface.style.aspectRatio = width + ' / ' + height;
+  surface.style.setProperty('--sheet-ratio', width / height);
+  surface.style.aspectRatio = 'var(--sheet-ratio)';
   help.textContent = locked ? '查看已保存的测区。' : '在规划图上长按鼠标左键圈选研究范围，拖边角调整，拖框内移动。确定范围后，点击“应用并更新场景”。';
   actions.hidden = locked;
   surface.tabIndex = locked ? -1 : 0;

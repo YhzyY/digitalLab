@@ -52,6 +52,7 @@ function createIlabCore({ createHash, randomUUID }) {
           (exchange && (typeof object.un !== 'string' || !object.un))) {
         throw new LabError('实验空间未返回完整的身份凭证。', 502);
       }
+      if (exchange) object.dis = typeof object.dis === 'string' ? object.dis.trim() : '';
       return object;
     }
 

@@ -49,7 +49,10 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
   overlay.hidden = true;
   overlay.setAttribute('aria-hidden','true');
   surface.append(overlay);
-  mount.append(surface,caption);
+  const viewport = document.createElement('div');
+  viewport.className = 'reference-viewport';
+  viewport.append(surface);
+  mount.append(viewport,caption);
 
   const frames = body.querySelector('.reference-frames');
   const warning = body.querySelector('.reference-warning');
@@ -114,7 +117,9 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
       figures.set(id,{canvas,projection});
     }
     surface.querySelector('canvas')?.remove();
-    surface.prepend(figures.get(id).canvas);
+    const {canvas} = figures.get(id);
+    surface.style.setProperty('--sheet-ratio',canvas.width/canvas.height);
+    surface.prepend(canvas);
     toolbar.querySelectorAll('button').forEach(button => {
       button.setAttribute('aria-pressed',String(button.dataset.referenceView === active));
     });

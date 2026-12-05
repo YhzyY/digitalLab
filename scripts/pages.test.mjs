@@ -50,7 +50,7 @@ test('production entry, private progress, resume, refresh, submit reconciliation
       assert.equal(params.get('signature'), signature(ticket));
       if (ticket === 'expired') return Response.json({code:3});
       if (ticket === 'moved') return Response.redirect('https://example.invalid/', 302);
-      return Response.json({code:0, un:ticket.startsWith('B')?'bob':'alice', access_token:'original+/=', expires_time:Date.now()-1});
+      return Response.json({code:0, un:ticket.startsWith('B')?'bob':'alice', dis:ticket.startsWith('B')?'王同学':ticket==='A-second'?'李晓':' 李明 ', access_token:'original+/=', expires_time:Date.now()-1});
     }
     if (path === 'token/refresh') {
       assert.equal(params.get('signature'), signature('original+/='));
@@ -104,6 +104,7 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   const alice = await entry('A+/=');
   const first = await session(alice);
   assert.equal(first.connected,true);
+  assert.equal(first.dis,'李明');
   assert.doesNotMatch(JSON.stringify(first),/credentials|original\+|access_token/);
   const originId = first.attempt.originId;
   const post = (op, body, cookie=alice, extra='') => get('/api/ilab/'+op+'?originId='+originId+extra,null,{
@@ -118,10 +119,12 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   assert.equal((await post('progress',data)).status,200);
   assert.equal((await post('progress',JSON.stringify({...JSON.parse(data),operationId:randomUUID()}))).status,409);
   const returning = await session(await entry('A-second','/entry'));
+  assert.equal(returning.dis,'李晓');
   assert.equal(returning.attempt.originId,originId);
   assert.deepEqual(returning.attempt.draft.answers,['block']);
   assert.equal(returning.attempt.revision,1);
   const bob = await entry('B');
+  assert.equal((await session(bob)).dis,'王同学');
   assert.notEqual((await session(bob)).attempt.originId,originId);
   assert.equal((await post('progress',data,bob)).status,409);
   assert.equal((await post('submit')).status,400);
