@@ -12,14 +12,26 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       <p data-registry-task="building">① 点击模型中的一栋楼，填写数字身份证</p>
       <p data-registry-task="bridge">② 点击模型中的一座桥，填写数字身份证</p>
     </div>
-    <section class="registry-identity" aria-labelledby="registry-title" hidden></section>
-    <p class="registry-finished" role="status" hidden>城市对象建档完成。你已成功将真实的物理世界，转化为带有身份信息的数字资产。</p>`;
+    <div class="registry-finished" hidden>
+      <span role="status">楼栋和桥梁的数字身份证已挂接。</span>
+      <button type="button" class="button" data-registry-next>下一步</button>
+    </div>`;
   const start=body.querySelector('.registry-segment'),status=body.querySelector('.registry-status');
-  const tasks=body.querySelector('.registry-tasks'),identity=body.querySelector('.registry-identity');
+  const tasks=body.querySelector('.registry-tasks'),finished=body.querySelector('.registry-finished');
+  const identity=document.createElement('section');
+  identity.className='registry-identity';
+  identity.setAttribute('aria-labelledby','registry-title');
+  identity.hidden=true;
+  // Share the work surface with the live view so picking and labels follow its resized canvas.
+  city.root.parentElement.after(identity);
   const objects=cityRegistry.objects(bounds), byId=new Map(objects.map(object=>[object.id,object]));
   const category=kind=>kind==='building'?'建筑物':'桥梁';
   const hasBoth=()=>['building','bridge'].every(kind=>assets.some(asset=>asset.kind===kind));
-  let submitted=done&&hasBoth();
+  finished.querySelector('[data-registry-next]').onclick=()=>{
+    if (!hasBoth()) return;
+    if (!done) record('registry',{persist:false});
+    finish(selected?.id);
+  };
 
   function refresh() {
     start.disabled=!ready||segmented||locked;
@@ -31,7 +43,9 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       task.toggleAttribute('data-complete',complete);
       task.textContent=complete?'✓ '+text+'数字身份证已挂接':(kind==='building'?'①':'②')+' 点击模型中的一'+(kind==='building'?'栋楼':'座桥')+'，填写数字身份证';
     }
-    body.querySelector('.registry-finished').hidden=!hasBoth();
+    finished.hidden=!hasBoth();
+    tasks.hidden=!segmented||hasBoth();
+    status.hidden=ready && segmented && objects.some(object=>object.kind==='building');
   }
   function showToast() {
     const toast=document.createElement('div');
@@ -54,7 +68,7 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
     selected=object;
     const saved=assets.find(asset=>asset.id===object.id);
     identity.hidden=false;
-    identity.innerHTML='<h3 id="registry-title">数字身份证</h3><p class="registry-object-id"></p><div class="registry-fields"></div>';
+    identity.innerHTML='<header><h3 id="registry-title">数字身份证</h3><span class="registry-object-id"></span></header><div class="registry-fields"></div>';
     identity.querySelector('.registry-object-id').textContent='对象编号 '+object.id;
     const fields=identity.querySelector('.registry-fields');
     if (saved) {
@@ -76,7 +90,8 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
         field.add(new Option('请选择',''));
         for (const [value,text] of options) field.add(new Option(text,value));
       } else { field.type='text';field.maxLength=40;field.placeholder=placeholder; }
-      form.append(label,field);return field;
+      label.append(field);
+      form.append(label);
     }
     input('对象类别','category',[['building','建筑物'],['bridge','桥梁']]);
     input('对象名称','name',null,object.kind==='building'?'例如：教学主楼':'例如：景观桥');
@@ -100,7 +115,6 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       record(object.kind,{persist:false});
       saveRecords(assets);addLabel(valid);showToast();refresh();select(object);
       city.requestFrame();
-      if (hasBoth()&&!submitted) { submitted=true;record('registry',{persist:false});finish(object.id); }
     };
   }
   start.onclick=()=>{

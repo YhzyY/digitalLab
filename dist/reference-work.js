@@ -1,7 +1,7 @@
 'use strict';
 
-function mountReferenceWork({body, toolbar, mount, completed, done, locked, record, verify}) {
-  const { materials, referenceInputs, alignLakeReference } = cityExperiment;
+function mountReferenceWork({root, body, toolbar, mount, completed, done, locked, record, verify, answers, saveChoice}) {
+  const { materials, referenceInputs, alignLakeReference, referenceQuiz } = cityExperiment;
   const { lake, shoreShape, extent } = citySurveyMap;
   const prerequisites = referenceInputs.map(([id]) => id);
   let conversion = completed.has('converted') ? alignLakeReference() : null;
@@ -11,11 +11,9 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
   let keyboardPoint = null;
   const figures = new Map();
 
-  body.innerHTML = `<fieldset class="reference-group reference-frames">
-    <legend>确认参考框架 <span class="reference-warning" role="status">请确认所有参考框架</span></legend>
-    ${referenceInputs.slice(0,2).map(([id,label]) =>
-      `<label><span>${label}</span><input type="checkbox" data-frame="${id}"></label>`).join('')}
-    </fieldset>
+  body.innerHTML = `<div class="reference-stamp">
+      <span></span><button type="button" data-review-quiz></button>
+    </div>
     <fieldset class="reference-group reference-points">
       <legend>选取公共点<span class="reference-point-hint">（在不同图纸中点选景观湖位置）</span></legend>
       <ol class="reference-checklist">
@@ -54,35 +52,41 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
   viewport.append(surface);
   mount.append(viewport,caption);
 
-  const frames = body.querySelector('.reference-frames');
-  const warning = body.querySelector('.reference-warning');
+  const stamp = body.querySelector('.reference-stamp span');
+  const review = body.querySelector('[data-review-quiz]');
   const convert = body.querySelector('[data-convert]');
   const check = body.querySelector('[data-verify]');
   const status = body.querySelector('.reference-result');
-  const confirmed = () => frames.querySelectorAll('input:checked').length === 2;
+  const confirmed = () => done || referenceQuiz.questions.every(q=>answers[q.id]);
   const canPick = () => confirmed() && !locked && !done && !busy && !completed.has('converted');
 
   toolbar.innerHTML = materials.map(([id,label]) =>
     `<button type="button" data-reference-view="${id}" aria-pressed="false">${label}</button>`).join('');
   function mapStatus() {
+    caption.classList.toggle('needs-lake', !completed.has(active) && canPick());
     caption.textContent = completed.has(active) ? '已框选景观湖，公共点为湖心。'
       : done || locked ? '查看资料图。'
-      : !confirmed() ? '勾选两项参考框架后可选取公共点。'
-      : '请在图中选中湖泊';
+      : !confirmed() ? '请先完成两项参考框架的选择。'
+      : '请在图中选中湖泊，用同一座景观湖的湖心核对三张图的位置。';
   }
   function update() {
     const frozen = done || locked || busy || completed.has('converted');
-    frames.disabled = frozen;
-    warning.hidden = done || locked || confirmed();
+    const grade=referenceQuiz.grade(answers,done);
+    stamp.textContent=confirmed()?'CGCS2000 · 1985国家高程基准':'待确认参考框架';
+    review.hidden=(done || locked) && !grade.complete;
+    review.textContent=!grade.complete?'继续答题':(done?'本步 '+grade.score+' / 4 分':'答题 '+grade.theory+' / 2 分')+' · 查看解析';
     surface.toggleAttribute('data-selectable', canPick());
+    toolbar.querySelectorAll('[data-reference-view]').forEach(button => {
+      button.dataset.found = String(completed.has(button.dataset.referenceView));
+    });
     body.querySelectorAll('[data-lake-state]').forEach(mark => {
       mark.hidden = !completed.has(mark.dataset.lakeState);
     });
-    convert.disabled = frozen || prerequisites.some(id => !completed.has(id));
+    convert.disabled = frozen || !confirmed() || prerequisites.some(id => !completed.has(id));
     convert.toggleAttribute('data-imported', completed.has('converted'));
     convert.querySelector('[data-convert-label]').textContent = completed.has('converted') ? '坐标统一完成' : busy ? '转换中' : '坐标统一';
     check.hidden = !completed.has('converted');
-    check.disabled = done || locked;
+    check.disabled = done || locked || !confirmed();
     if (completed.has('verified')) status.textContent = '核对无误';
     else if (done && !conversion) status.textContent = '已按先前的实验流程完成本步。';
   }
@@ -194,14 +198,16 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
     } else return;
     event.preventDefault();
   });
-  frames.querySelectorAll('input').forEach(input => {
-    input.checked = completed.has(input.dataset.frame);
-    input.addEventListener('change',() => {
-      record(input.dataset.frame,{selected:input.checked});
+  const pending=()=>!locked && !confirmed();
+  const open=after=>openStationQuiz({
+    root, questions:referenceQuiz.questions, answers, after,
+    save(id) {
+      saveChoice(id,answers);
       update();
       mapStatus();
-    });
+    }
   });
+  review.onclick=()=>open();
   convert.addEventListener('click',async () => {
     if (convert.disabled) return;
     busy = true;
@@ -228,4 +234,5 @@ function mountReferenceWork({body, toolbar, mount, completed, done, locked, reco
   });
   show(active);
   update();
+  return {open,pending};
 }

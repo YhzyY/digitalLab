@@ -59,10 +59,7 @@ function mountReconstructionWork({body,city,bounds,controls,cameraView,retainedR
   const modelNote=document.createElement('div');
   modelNote.className='reconstruction-note';
   modelNote.hidden=true;
-  modelNote.innerHTML=`<p><strong>🎉 三维模型生成完毕！</strong></p>
-    <p>细心的你可能会发现，模型看起来有些“粗糙”（比如树木像纸片、玻璃有拉花）。<br>
-    <strong>不用担心，这是正常现象！</strong><br>
-    因为这是电脑直接利用照片自动拼接出的“原始实景模型”。虽然外观有瑕疵，但它的空间位置极其精准，是数字孪生城市最真实的“底座”。我们可以用AI修模使模型变得更精致。</p>`;
+  modelNote.innerHTML='<p><strong>三维模型已生成。</strong>放大看看树冠和窗户。航片自动拼接时，枝叶遮挡、玻璃反光都可能造成纹理错位。点击「AI修模」改善外观，下一步再用检查点验证精度。</p>';
   refine.hidden=true;
   const meshActions=document.createElement('div');
   meshActions.className='reconstruction-actions';
@@ -76,15 +73,17 @@ function mountReconstructionWork({body,city,bounds,controls,cameraView,retainedR
   function showResult(isRefined) {
     texture.textContent='纹理映射';
     texture.removeAttribute('aria-busy');
-    modelNote.hidden=refine.hidden=false;
+    meshActions.hidden=true;
+    modelNote.hidden=refine.hidden=isRefined;
     refine.disabled=locked||isRefined;
-    status.textContent='';
+    status.textContent=isRefined?'AI 修模完成。':'';
   }
   refine.onclick=()=>{
     if (refine.disabled) return;
     refine.disabled=true;
     refine.textContent='正在修模…';
     refine.setAttribute('aria-busy','true');
+    modelNote.hidden=true;
     status.textContent='正在扫描并细化三维模型…';
     city.root.scrollIntoView({block:'nearest'});
     animation.refineProduct(()=>{
@@ -175,10 +174,16 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
   rail.className='alignment-rail';
   rail.setAttribute('aria-label','外业控制点');
   rail.hidden=true;
+  const points=document.createElement('div');
+  points.className='alignment-points';
+  const progress=document.createElement('div');
+  progress.className='alignment-progress';
+  progress.innerHTML='<strong>外业控制点</strong><output></output>';
+  rail.append(points,progress);
   const hitLayer=document.createElement('div');
   hitLayer.className='alignment-targets';
   hitLayer.hidden=true;
-  body.append(folder,start,status,rail,locate);
+  body.append(folder,start,status,rail);
   sceneRoot.append(hitLayer);
   const buttons=[], targets=[], fixedTargets=[], readouts=[];
   const accepted=new Set(controls.map((_,index)=>index).filter(index=>completed.has('gcp'+(index+1))));
@@ -397,7 +402,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
       fixedTargets[index].setAttribute('aria-pressed',String(active?.kind==='fixed' && active.index===index));
       fixedTargets[index].classList.toggle('is-linked',accepted.has(index));
     }
-    rail.querySelector('output').textContent='已连接 '+accepted.size+' / 3';
+    progress.querySelector('output').textContent='已连接 '+accepted.size+' / 3';
     locate.disabled=committing||transfers.size>0||accepted.size!==3;
     animation?.setLinked(accepted);
   }
@@ -461,6 +466,11 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
       });
     });
   };
+  function showControlPanel() {
+    rail.append(status,locate);
+    rail.hidden=false;
+    refresh();
+  }
   function showPins() {
     start.hidden=true;
     folder.hidden=true;
@@ -475,13 +485,12 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
       }
       return;
     }
-    rail.hidden=hitLayer.hidden=locate.hidden=false;
+    hitLayer.hidden=locate.hidden=false;
+    showControlPanel();
     city.focusAlignmentControls();
-    refresh();
-    if (accepted.size===3) message('控制点匹配成功。点击「启动平差」，观察点云贴地。','success');
-    else message('模型仍倾斜、悬空。点选下方的外业控制点，和图中与其对应的点云候选点，把它们匹配起来。赋予点云真实坐标','warning');
+    if (accepted.size) showLinkProgress();
+    else message('点云还未定位。先选一个外业控制点，再点选点云中对应的位置，为模型标定真实坐标。','warning');
   }
-  rail.innerHTML='<strong>外业控制点</strong><output></output>';
   const {extent}=citySurveyMap;
   const spanX=extent.maxX-extent.minX, spanZ=extent.maxZ-extent.minZ;
   controls.forEach((control,index)=>{
@@ -493,7 +502,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
     button.innerHTML='<span class="alignment-pin-photo" aria-hidden="true"></span><span class="alignment-pin-text"><strong></strong><small></small></span><span class="alignment-pin-state" aria-hidden="true">↗</span>';
     button.querySelector('strong').textContent=name;
     button.querySelector('small').textContent=surface+' · 单位 m';
-    button.querySelector('.alignment-pin-text').append(alignmentCoordinates(control));
+    button.append(alignmentCoordinates(control));
     const position=(value,min,span)=>Math.max(0,Math.min(100,((value-min)/span-.054)/.892*100));
     button.querySelector('.alignment-pin-photo').style.backgroundPosition=position(x,extent.minX,spanX)+'% '+position(z,extent.minZ,spanZ)+'%';
     button.onclick=()=>pick('fixed',index);
@@ -509,7 +518,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
         refresh();
       }
     });
-    rail.append(button);
+    points.append(button);
     buttons.push(button);
 
     const target=document.createElement('button');
@@ -562,9 +571,8 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
     folder.hidden=start.hidden=true;
     animation.restore(true);
     if (!legacy && usable) {
-      rail.hidden=false;
       committing=true;
-      refresh();
+      showControlPanel();
     }
     message(legacy?'已读取此前完成的定位记录。':'稀疏点云已定位到航拍底图，保留了建筑、桥梁和水岸的立体轮廓。第 8 步将生成表面并贴上纹理。','success');
     return;
@@ -601,7 +609,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
       record('stitched');
       showPins();
       if (usable) {
-        message('照片拼接完成！三个区域的特征点组成了三维稀疏点云。 可现在还不知道模型在大地上的绝对位置，请点击控制点及其对应的点云候选点，使用前期已测量的控制点数据校准模型大小并进行贴地。','success');
+        message('航片已拼接成稀疏点云。先选一个外业控制点，再点选点云中对应的位置，为模型标定真实坐标。','success');
         buttons.find(button=>!button.disabled)?.focus({preventScroll:true});
       }
     });

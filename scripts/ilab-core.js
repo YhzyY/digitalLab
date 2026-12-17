@@ -41,7 +41,21 @@ function createIlabCore({ createHash, randomUUID }) {
           const messages = { 1: '换票参数不完整。', 2: '课程签名校验失败，请联系课程管理员核对正式平台配置。', 3: '入场票据已过期，请从实验空间重新进入。', 4: '入场票据无效，请从实验空间重新进入。' };
           if (messages[code]) throw new LabError(messages[code], [3, 4].includes(code) ? 401 : 502, code);
         }
+        if (path === 'data_upload') {
+          const messages={
+            2:'回传凭证已过期，请重新从实验空间进入。',3:'实验编号与登录凭证不匹配。',4:'登录账号与实验空间凭证不匹配。',
+            5:'回传凭证无效，请从实验空间重新进入。',6:'实验空间未通过成绩字段或 AI 过程数据校验。',
+            8:'请核对实验时间及是否已有同一记录。',11:'请核对步骤字段、得分和计时。',14:'实验步骤数量不足。',
+            15:'该实验编号已有回传记录，正在核对。',17:'实验空间暂未开放本课程的回传接口。',18:'令牌已达调用上限，请从实验空间重新进入。'
+          };
+          if(messages[code])throw new LabError('实验空间返回码 '+code+'。'+messages[code],502,code);
+        }
         throw new LabError('实验空间接口未成功' + (code === null ? '。' : '，返回码 ' + code + '。'), 502, code);
+      }
+      if(path==='data_get')throw new LabError('实验空间没有返回可核对的成绩列表。',502);
+      if(['data_upload','attachment_upload'].includes(path) &&
+          !(typeof object.id==='string' && object.id.trim() || Number.isSafeInteger(object.id) && object.id>0)){
+        throw new LabError('实验空间未返回有效回执，请重试以核对结果。',502);
       }
       return object;
     }
@@ -151,10 +165,15 @@ function createIlabCore({ createHash, randomUUID }) {
     const bounds = checkedBounds(draft.bounds === undefined ? oldBounds : draft.bounds);
     const pendingBounds = checkedBounds(draft.pendingBounds);
     const selectedPurposes = draft.purposes ?? attempt.draft.purposes;
-    const purposes = globalThis.cityExperiment.purposes
+    const selectedIds = globalThis.cityExperiment.purposes
       .filter(([id]) => Array.isArray(selectedPurposes) && selectedPurposes.includes(id))
       .map(([id]) => id);
-    if (action?.step === 1 && !purposes.length) {
+    const purposeQuiz=cityExperiment.purposeQuiz;
+    const savedPurpose=purposeQuiz.read(attempt.draft.purposeAnswer);
+    const purposeAnswer=savedPurpose.length?savedPurpose:previous[0]?[]
+      :purposeQuiz.read(draft.purposeAnswer ?? (action?.step===1 ? selectedIds : []));
+    const purposes=purposeAnswer.length?purposeQuiz.applied(purposeAnswer):selectedIds;
+    if (action?.step === 1 && (!purposes.length || (!previous[0] && !purposeAnswer.length))) {
       throw new LabError('请至少勾选一个系统用途。');
     }
     const geometryChanged = JSON.stringify(bounds) !== JSON.stringify(oldBounds);
@@ -167,6 +186,20 @@ function createIlabCore({ createHash, randomUUID }) {
     const changed = action && action.step <= previous.length &&
       (answers[action.step - 1] !== previous[action.step - 1] || geometryChanged || flightChanged);
     const lastAccessible = changed ? action.step : Math.min(answers.length + 1, steps.length);
+    // Only the next unlocked step may contribute a new answer. Ignore any
+    // scores, future answers or replacements supplied by the client.
+    const knowledge=cityAssessment.read(attempt.draft.knowledge,lastAccessible);
+    const current=previous.length+1;
+    if (current<=lastAccessible && cityAssessment.bank[current] && !knowledge[current]) {
+      const selected=cityAssessment.read(draft.knowledge,current)[current];
+      if (selected) knowledge[current]=selected;
+    }
+    // Preserve the first recorded choice for each question. Committed legacy
+    // steps have no quiz and keep their original scoring model.
+    const quiz=cityExperiment.referenceQuiz;
+    const referenceAnswers=lastAccessible>=3 && previous.length>=2
+      ? quiz.read(previous[2]?undefined:draft.referenceAnswers,attempt.draft.referenceAnswers)
+      : {};
     let writtenReport;
     if(lastAccessible===20 && (draft.writtenReport ?? attempt.draft.writtenReport)){
       try { writtenReport=cityReportData.read(draft.writtenReport ?? attempt.draft.writtenReport); }
@@ -175,10 +208,14 @@ function createIlabCore({ createHash, randomUUID }) {
     // A queued save from the former retest page can still carry its original evidence.
     const reportMarks = draft.tasks?.[20];
     const priorReport = report && Array.isArray(reportMarks) && ['perturb','rerun','report'].every(id=>reportMarks.includes(id));
-    if (action?.step===20 && !writtenReport && !priorReport) throw new LabError('请保存实验报告。');
+    if (action?.step===20 && !priorReport) checkReport(writtenReport);
     const surveyPoints = lastAccessible >= 4 ? surveyPointsInBounds(draft.surveyPoints ?? attempt.draft.surveyPoints, bounds) : [];
     if (action?.step === 4 && answers[3] === 'field' && surveyPoints.length !== surveyLimit * 2) {
       throw new LabError('请先布设 3 个控制点和 3 个检查点。');
+    }
+    if (action?.step === 4 && answers[3] === 'field' &&
+        surveyPoints.some(point=>typeof point.rtk==='boolean') && !surveyPoints.every(point=>point.rtk)) {
+      throw new LabError('请先完成一个点位的 RTK 实操，并接收外业组的其余点位记录。');
     }
     if (action?.step === 7 && answers[6] === 'anchored' &&
         !controlsCanLocate(alignmentControls(surveyPoints,bounds,answers[3]),bounds)) {
@@ -226,13 +263,26 @@ function createIlabCore({ createHash, randomUUID }) {
         throw new LabError('请按实验步骤依次操作。');
       }
       const old = attempt.records[index];
+      if (!old && cityAssessment.bank[action.step] && !knowledge[action.step]) {
+        throw new LabError('请先提交第 '+action.step+' 步的知识题。');
+      }
+      if (action.step===3 && !old && !quiz.grade(referenceAnswers,false).complete) {
+        throw new LabError('请先回答平面坐标框架和高程框架两道题。');
+      }
       const bound = old?.endTime ?? attempt.records[index - 1]?.endTime ?? attempt.createdAt;
-      const started = Number.isSafeInteger(action.startedAt) ? Math.min(now, Math.max(bound, action.startedAt)) : now;
-      const elapsed = Math.max(1, Math.ceil((now - started) / 1000));
+      // Retain the actual end of queued work within the server-observed window.
+      const ended=Number.isSafeInteger(action.endedAt) && action.endedAt>bound && action.endedAt<=now
+        ? action.endedAt : now;
+      const started=Number.isSafeInteger(action.startedAt) && action.startedAt<ended
+        ? Math.max(bound,action.startedAt) : bound;
+      const elapsed = Math.max(1, Math.floor((ended - started) / 1000));
       attempt.records.length = answers.length;
       attempt.records[index] = {
         ...(action.step===20 && priorReport ? {report} : {}),
-        startTime: old?.startTime ?? started, endTime: now, minute, tasks: tasks[action.step] || [],
+        ...(action.step===1 && purposeAnswer.length ? {purposeAnswer:[...purposeAnswer]} : {}),
+        ...(action.step===3 && referenceAnswers.plane ? {referenceAnswers:{...referenceAnswers}} : {}),
+        ...(knowledge[action.step]?{knowledgeAnswer:knowledge[action.step]}:{}),
+        startTime: old?.startTime ?? started, endTime: ended, minute, tasks: tasks[action.step] || [],
         timeUsed: (old?.timeUsed ?? 0) + elapsed, repeatCount: (old?.repeatCount ?? 0) + 1,
       };
     } else if (previous.length !== answers.length || answers.some((answer, index) => answer !== previous[index])) {
@@ -245,6 +295,9 @@ function createIlabCore({ createHash, randomUUID }) {
     const trafficCase=lastAccessible>=18&&cityScenarios.normalizeTrafficCase(draft.trafficCase);
     const trafficDraft=lastAccessible>=18&&cityScenarios.forStartTime(streamTime).trafficDraft(draft.trafficDraft);
     attempt.draft = { stepVersion: 2, answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
+      knowledge,
+      ...(purposeAnswer.length?{purposeAnswer}:{}),
+      ...(referenceAnswers.plane?{referenceAnswers}:{}),
       ...(streamTime?{streamTime}:{}),
       ...(streamPose?{streamPose}:{}),
       ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
@@ -260,27 +313,53 @@ function createIlabCore({ createHash, randomUUID }) {
     };
   }
 
+  function checkReport(report) {
+    const missing=cityAssessment.reportParts(report).find(part=>!part.chars);
+    if(missing)throw new LabError('请先填写报告中的“'+missing.section.slice(2)+'”，或先保存草稿。');
+  }
+
   function buildResult(attempt, username, appid, title = '数字孪生城市多源数据融合与智能态势感知虚拟仿真实验') {
     const { draft, records } = attempt;
     const observations=cityScenarios.forAttempt(draft);
     if (draft.answers.length !== steps.length || records.length !== steps.length || steps.some((_, index) => !records[index])) {
       throw new LabError('请完成全部 ' + steps.length + ' 步后再提交。');
     }
-    const startTime = records[0].startTime;
-    const endTime = Math.max(...records.map(record => record.endTime));
-    const recordedSeconds = records.reduce((total, record) => total + record.timeUsed, 0);
-    const timeUsed = Math.min(recordedSeconds, Math.max(1, Math.ceil((endTime - startTime) / 1000)));
+    if(typeof title!=='string' || !title.trim() || title.length>100) throw new LabError('实验名称须为 1 至 100 个字符。');
+    if (!records[19].report) checkReport(draft.writtenReport);
     const scoredSteps = steps.map(({ number, title, options }, index) => {
       const answer = draft.answers[index];
-      const { minute, tasks, report, ...record } = records[index];
+      const { minute, tasks, report, purposeAnswer, referenceAnswers, knowledgeAnswer,
+        startTime:measuredStart, endTime:measuredEnd, repeatCount } = records[index];
+      if(![measuredStart,measuredEnd].every(t=>Number.isSafeInteger(t)&&String(t).length===13) ||
+          measuredStart>measuredEnd || !Number.isSafeInteger(repeatCount) || repeatCount<1){
+        throw new LabError('第 '+number+' 步的时间或操作记录异常，请核对。');
+      }
+      // The platform expects a nonzero whole-second interval. For a quick
+      // confirmation use the last second, bounded by login and submission.
+      const timeUsed=Math.max(1,Math.floor((measuredEnd-measuredStart)/1000));
+      const startTime=Math.min(measuredStart,Math.max(attempt.createdAt ?? measuredStart,measuredEnd-1000));
+      const endTime=startTime+timeUsed*1000;
+      if(endTime>Date.now())throw new LabError('操作时间尚不足一秒，请稍后再提交。');
+      const quiz=number===1 && purposeAnswer ? cityExperiment.purposeQuiz.grade(purposeAnswer,true)
+        :number===3 && referenceAnswers ? cityExperiment.referenceQuiz.grade(referenceAnswers,true)
+        :cityAssessment.mark(number,knowledgeAnswer);
       const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
       const maxScore = cityScenarios.weights[index];
       const rubric=number===20 && tasks.includes('rerun') ? priorReportRubric : observations.rubric[number];
-      const score=rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore;
+      const parts=number===20 && draft.writtenReport && !report ? cityAssessment.reportParts(draft.writtenReport) : null;
+      const score=parts ? parts.reduce((sum,p)=>sum+p.score,0) :
+        quiz?.score ?? (rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore);
+      const evaluation=parts?'报告正文已填写 '+parts.filter(part=>part.chars).length+' / 3 节'
+        :quiz?'知识判断 '+quiz.theory+' / '+(maxScore-quiz.practice)+' 分，实操 '+quiz.practice+' 分'+
+          (quiz.theory+quiz.practice<maxScore?'，建议复习'+(quiz.title||title):'，回答正确'):'已完成';
       return {
-        seq: number, title, ...record, expectTime: 60, maxScore, score, evaluation: '已完成',
-        scoringModel: rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分',
+        seq:number,title,startTime,endTime,timeUsed,repeatCount,expectTime:cityAssessment.expectedSeconds[index],maxScore,score,evaluation,
+        remarks:modules.find(m=>number>=m.start && number<=m.end).name,
+        scoringModel:parts?'按报告正文完整性计分，实验原理 3 分、实验步骤 4 分、实验心得 3 分。空白章节不得分。'
+          :quiz?.scoringModel ?? (rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分'),
         ext_data: { choice: options.find(([id]) => id === answer)[1], window: times[minute],
+          ...(quiz?{[number===1?'purposeQuiz':number===3?'referenceQuiz':'knowledgeQuiz']:quiz}:{}),
+          ...(parts?{reportSections:parts}:{}),
           tasks, evidence, ...(number === 4 && answer === 'field' ? { surveyMeasurements: surveyRows(draft.surveyPoints ?? []) } : {}),
           ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
           ...(number>=11&&number<=19 ? {observations:observations.evidence(number,tasks)}:{}),
@@ -294,9 +373,16 @@ function createIlabCore({ createHash, randomUUID }) {
           ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
       };
     });
+    const knowledgeScore=scoredSteps.reduce((sum,{ext_data:e})=>sum+((e.knowledgeQuiz||e.purposeQuiz||e.referenceQuiz)?.theory??0),0);
+    const score=scoredSteps.reduce((sum, step) => sum + step.score, 0);
+    const reportScore=scoredSteps.at(-1).score;
+    const startTime=Math.min(...scoredSteps.map(step=>step.startTime));
+    const endTime=Math.max(...scoredSteps.map(step=>step.endTime));
+    const timeUsed=Math.max(1,Math.floor((endTime-startTime)/1000));
     return {
-      username, title, status: 1, score: scoredSteps.reduce((sum, step) => sum + step.score, 0),
+      username, title, status:1, score,
       startTime, endTime, timeUsed, appid, originId: attempt.originId, steps: scoredSteps,
+      ext_data:{knowledgeScore,practiceScore:score-reportScore-knowledgeScore,reportScore},
       ai_data: { ai_call_count: 0, ai_models_used: [], ai_usage_scenarios: [] },
     };
   }
@@ -305,7 +391,7 @@ function createIlabCore({ createHash, randomUUID }) {
     const { draft, originId, submission, report } = attempt;
     return {
       draft, originId, curriculumVersion: attempt.curriculumVersion, revision: attempt.revision || 0,
-      submission: submission ? { status: submission.status, receipt: submission.receipt } : null,
+      submission: submission ? { status: submission.status, receipt: submission.receipt, score:submission.payload?.score } : null,
       report: report ? { receipt: report.receipt } : null,
     };
   }
@@ -382,9 +468,12 @@ function createIlabCore({ createHash, randomUUID }) {
       return true;
     }
 
-    async function submit(student, attempt) {
+    async function submit(student, attempt, revision) {
       if (attempt.submission?.status === 'complete') return;
       if (!attempt.submission) {
+        if(revision!=null && revision!==String(attempt.revision||0)){
+          throw new LabError('成绩核对后记录已变更，请刷新并重新核对。',409);
+        }
         attempt.submission = { status: 'ready', payload: buildResult(attempt, student.username, client.appid, title) };
         await persist();
       }
@@ -395,7 +484,7 @@ function createIlabCore({ createHash, randomUUID }) {
         const reply = await withToken(student, 2, token => client.upload(token, attempt.submission.payload));
         await markSubmitted(attempt, reply.id);
       } catch (error) {
-        if (error.code === 15) {
+        if (error.code === 15 || error.code === 8) {
           if (await reconcile(student, attempt)) return;
         } else if (error.code != null) {
           attempt.submission.status = 'ready';
@@ -412,7 +501,7 @@ function createIlabCore({ createHash, randomUUID }) {
         throw new LabError('请选择 PDF 实验报告。');
       }
       const bytes = await readPdf();
-      if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new LabError('请选择有效的 PDF 实验报告。');
+      if (bytes.length>5*1024*1024 || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new LabError('请选择不超过 5 MiB 的 PDF 实验报告。');
       try {
         const uploaded = await withToken(student, 3, token => client.attach(token, attempt.originId, filename, bytes));
         attempt.report = { receipt: uploaded.id || attempt.originId };

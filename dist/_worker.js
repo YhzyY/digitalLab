@@ -3,7 +3,7 @@
 
 globalThis.cityReportData = (() => {
   const title = '数字孪生城市多源数据融合与智能态势感知虚拟仿真实验';
-  const purpose = '构建城市数字孪生模型，关联居民楼、路口与河岸的现场观测，实现多源数据融合，并完成火情应急响应、交通拥堵监控与河岸水位异常预警等典型场景应用';
+  const purpose = '构建城市数字孪生模型，关联居民楼、路口与河岸等真实观测对象，实现多源数据融合，并完成火情应急响应、交通拥堵监控与河岸水位异常预警等典型场景应用';
   const sections = [
     {key:'principle', title:'二、实验原理', words:300, tips:['说明三维坐标如何把设备与居民楼、路口或河岸监测点联系起来。','结合一个观测值，解释异常值处理、时间对齐和多源融合如何影响研判。']},
     {key:'procedure', title:'三、实验步骤', words:500, tips:['按实际顺序记录设备登记、观测接入、清洗与视频分析，以及生成融合记录的过程。','选择一次事件处置，写明地点、观测值和操作结果。可在相应段落插入截图。']},
@@ -577,6 +577,29 @@ globalThis.cityExperiment = (() => {
     ['water', '河流水位与积水监测'],
     ['facilities', '城市空间与设施管理'],
   ];
+  const purposeQuiz = {
+    id:'purpose', title:'判断系统用途', multiple:true,
+    prompt:'根据测绘站提供的路口视频、水位观测和设施台账，这套数字孪生系统能直接支持哪些工作？',
+    options:[purposes[0],purposes[1],['certainty','百分之百准确地预知下个月每一起交通事故的时间和地点'],purposes[2]],
+    correct:purposes.map(([id])=>id),
+    explanation:'路口视频、水位观测和设施台账分别支持交通监测、积水分析和设施管理。数字孪生可以预测事故风险，但驾驶人的临时决定等因素存在不确定性，无法准确预知未来的每一起事故。',
+    read(value) {
+      return this.options.map(([id])=>id).filter(id=>Array.isArray(value) && value.includes(id));
+    },
+    applied(value) {
+      const selected=this.read(value);
+      const valid=selected.filter(id=>this.correct.includes(id));
+      return valid.length || !selected.length ? valid : [...this.correct];
+    },
+    grade(value,practicalDone) {
+      const selected=this.read(value);
+      const valid=selected.filter(id=>this.correct.includes(id));
+      const theory=selected.length!==valid.length || !valid.length?0:valid.length===this.correct.length?2:1;
+      const practice=practicalDone?4:0;
+      return {selected,theory,practice,score:theory+practice,correct:this.correct,
+        scoringModel:'系统用途全对得 2 分，仅漏选得 1 分，错选得 0 分。完成测区划定得 4 分。'};
+    }
+  };
   const modules = [
     { id: 'city-twin', name: '数字孪生城市搭建环节', icon: '城', start: 1, end: 10, description: '从调查范围和测量控制开始，采集影像、核验模型，交付可查询的滨水街区。' },
     { id: 'data-fusion', name: '多源数据融合环节', icon: '融', start: 11, end: 16, description: '部署设备并关联空间对象，将温度、水位和视频观测清洗为三套业务数据集。' },
@@ -592,9 +615,60 @@ globalThis.cityExperiment = (() => {
     const legacy = applied && marks.includes('sources');
     return materials.filter(([id]) => legacy || marks.includes(id)).map(([id]) => id);
   }
+  // Used by both the station and the iLab scorer. Store option IDs only.
+  const referenceQuiz = (() => {
+    const questions = [
+      {
+        id:'plane', title:'确认平面坐标框架',
+        prompt:'要将三张图与我国现行国家基础地理数据叠加，建立平面坐标时应采用哪个大地坐标系？',
+        options:[
+          ['beijing54','1954年北京坐标系'],
+          ['xian80','1980西安坐标系'],
+          ['cgcs2000','CGCS2000（2000国家大地坐标系）'],
+          ['wgs84','WGS 84（1984世界大地坐标系）']
+        ],
+        correct:'cgcs2000',
+        explanation:'CGCS2000 以地球质量中心为原点，是我国现行的国家大地坐标系。三张图采用同一基准后，还要核对投影和分带，才能让同一座桥在图上对齐。'
+      },
+      {
+        id:'height', title:'确认高程框架',
+        prompt:'要把河流水位、桥面和道路的高程统一到我国现行国家高程基准，应选用哪一项？',
+        options:[
+          ['yellow56','1956年黄海高程系'],
+          ['national85','1985国家高程基准'],
+          ['ellipsoid','GNSS 椭球高（大地高）'],
+          ['gauge','本地水尺零点']
+        ],
+        correct:'national85',
+        explanation:'1985国家高程基准采用青岛验潮站多年验潮资料确定的平均海水面作为零高程面。比较水位与路面高程时，要先把水尺读数换算到这个基准。'
+      }
+    ];
+    function read(value, saved) {
+      const answers={};
+      for(const {id,options} of questions){
+        const selected=saved?.[id] ?? value?.[id];
+        if(!options.some(([key])=>key===selected))break;
+        answers[id]=selected;
+      }
+      return answers;
+    }
+    function grade(value, practicalDone) {
+      const answers=read(value);
+      const items=questions.map(({id,title,options,correct})=>({
+        id,title,selected:answers[id] || null,
+        choice:options.find(([key])=>key===answers[id])?.[1] || null,
+        answer:options.find(([key])=>key===correct)[1],
+        score:answers[id]===correct?1:0,
+      }));
+      const theory=items.reduce((sum,item)=>sum+item.score,0);
+      const practice=practicalDone?2:0;
+      return {items,theory,practice,score:theory+practice,complete:items.every(item=>item.selected),
+        scoringModel:'平面坐标框架和高程框架各 1 分，按首次提交计分。完成三图选点、坐标转换与核对得 2 分。'};
+    }
+    return {questions,read,grade};
+  })();
   const referenceInputs = [
-    ['plane', '平面坐标框架：CGCS2000（2000国家大地坐标系）'],
-    ['height', '高程框架：1985国家高程基准'],
+    ...referenceQuiz.questions.map(({id,title})=>[id,title]),
     ...materials,
   ];
   const referenceTasks = [...referenceInputs, ['converted', '坐标转换完成'], ['verified', '核对无误']];
@@ -611,6 +685,26 @@ globalThis.cityExperiment = (() => {
   }
   const surveyKinds = { control: '控制点', check: '检查点' };
   const surveyLimit = 3;
+  // The known reference is the antenna at B, 2 m above the surveyed west-bank
+  // mark. Coordinates are already on the course grid (east, north, normal height).
+  const rtkBase=Object.freeze({X:-14,Y:-6,H:5});
+  const poleHeight=2;
+  const cm=value=>Number(value.toFixed(2)) || 0;
+  function groundHeight(elevation) {
+    return elevation+(bankCrest-citySurveyMap.bankProfile(4)[4][1]);
+  }
+  // Simulate the local baseline after GNSS processing and height conversion.
+  // The physical pole and the height entered in the rover are distinct inputs.
+  function simulateBaseline({x,z},enteredHeight=poleHeight) {
+    const {elevation}=citySurveyMap.surveySurface(x,z);
+    return {
+      dX:cm(cm(x)-rtkBase.X),dY:cm(cm(-z)-rtkBase.Y),
+      dH:cm(cm(groundHeight(elevation))+poleHeight-rtkBase.H),poleHeight:enteredHeight
+    };
+  }
+  function reduceBaseline({dX,dY,dH,poleHeight}) {
+    return {X:cm(rtkBase.X+dX),Y:cm(rtkBase.Y+dY),H:cm(rtkBase.H+dH-poleHeight)};
+  }
   function surveyPointsInBounds(points, bounds) {
     if (!Array.isArray(points) || !bounds) return [];
     const accepted = [];
@@ -621,17 +715,31 @@ globalThis.cityExperiment = (() => {
       if (!Number.isFinite(x) || !Number.isFinite(z) || x < bounds.minX || x > bounds.maxX ||
           z < bounds.minZ || z > bounds.maxZ || counts[kind] >= surveyLimit ||
           accepted.some(point => Math.hypot(point.x - x, point.z - z) < 1)) continue;
-      accepted.push({kind,x,z});
+      // Earlier local and iLab records predate per-point RTK acquisition.
+      const recorded = item.rtk === true && ['student','team'].includes(item.measuredBy);
+      accepted.push({kind,x,z,...(typeof item.rtk==='boolean'?{rtk:item.rtk}:{}),
+        // Reconstruct the deterministic fix from the validated pin on restore.
+        ...(recorded?{measuredBy:item.measuredBy,observation:simulateBaseline(item)}:{})});
       counts[kind]++;
     }
     return accepted;
   }
+  // One rover occupation teaches the sequence. The rest of the crew supplies
+  // the remaining simulated observations at the student's own pin coordinates.
+  function completeSurvey(points, studentIndex, fix) {
+    if (points.length!==surveyLimit*2 || (!points[studentIndex] && !points.some(p=>p.rtk))) return points;
+    return points.map((point,i)=>point.rtk ? point : {
+      ...point, rtk:true, measuredBy:i===studentIndex?'student':'team',
+      observation:i===studentIndex && fix ? fix : simulateBaseline(point)
+    });
+  }
   function surveyRows(points) {
     const counts = { control: 0, check: 0 };
-    const datumOffset=bankCrest-citySurveyMap.bankProfile(4)[4][1];
-    return points.map(({kind,x,z}) => {
+    return points.map(({kind,x,z,measuredBy,observation}) => {
       const {surface,elevation}=citySurveyMap.surveySurface(x,z);
-      return {kind,x,z,name:surveyKinds[kind]+ ++counts[kind],X:x,Y:-z,H:elevation+datumOffset,surface,elevation};
+      const coordinates=observation ? reduceBaseline(observation) : {X:x,Y:-z,H:groundHeight(elevation)};
+      return {kind,x,z,name:surveyKinds[kind]+ ++counts[kind],...coordinates,surface,elevation,
+        ...(measuredBy?{measuredBy}:{})};
     });
   }
   const flightParameters = [
@@ -702,7 +810,7 @@ globalThis.cityExperiment = (() => {
     ['划定范围和用途', '选择调查范围', '确定项目的边界在哪，以及建出来的模型是给谁用的（是做宏观城市规划，还是微观的交通仿真）。', [['river', '滨水片区 · 岸线与低洼路段'], ['block', '街区片区 · 路口与沿街建筑'], ['manual', '手动圈选区域']]],
     ['收集现有资料', '建立资料清单', '寻找测区内已有的、可复用的基础地理数据，避免重复劳动。', [['base', '导入三份基础资料'], ['full', '基础资料加历史汛情记录']]],
     ['统一坐标与高程', '设置参考系', '确认平面和高程框架，在三张资料图上选择同一处湖泊，再转换并核对。', [['transform', '以景观湖为公共点转换并核对'], ['local', '保留原始坐标以检查偏移']]],
-    ['布设控制点与检查点', '安排测量点位', '在街区图上布设 3 个控制点和 3 个检查点，再派出外业人员获取真实三维空间坐标数据。', [['field', '外业测量 3 个控制点和 3 个检查点'], ['spread', '两端布控并留出独立检查点'], ['cluster', '集中布控并留出远端检查点']]],
+    ['布设控制点与检查点', '安排测量点位', '在图台上分散布设 3 个控制点和 3 个检查点。派出外业人员，用 GNSS RTK 流动站测量一个点，其余点位由外业组模拟测量。控制点参与空中三角测量，检查点单独留作精度检验。', [['field', '外业测量 3 个控制点和 3 个检查点'], ['spread', '两端布控并留出独立检查点'], ['cluster', '集中布控并留出远端检查点']]],
     ['设计航线并采集', '选择航摄方案', '在工程范围内排布航带，操作无人机（或无人机集群）按照规划航线对测区进行拍照', [['grid', '平行航带 · 垂直摄影'], ['oblique', '交叉航带 · 增加倾斜摄影']]],
     ['检查覆盖情况并补采', '检查航片缺口', '检查测区内的待核查区域，判断航片问题，选择补拍方式，再根据局部影像验收。', [['all', '核查并补采测区内的区域'], ['bank', '加拍岸脚和护岸衔接处'], ['corner', '绕拍楼角和立面遮挡区']]],
     ['对齐照片并生成点云', '照片拼接与控制点定位', '观察多角度照片如何形成立体点云，再用外业控制点将点云定位到测区。', [['anchored', '自动拼接并关联三个外业控制点'], ['control', '匹配特征并引入控制点'], ['position', '匹配特征并仅用机载初值定位']]],
@@ -883,16 +991,19 @@ globalThis.cityExperiment = (() => {
       answers: draft.answers.slice(0, number - 1),
       tasks: keepEarlier(draft.tasks),
       choices: keepEarlier(draft.choices),
+      knowledge: keepEarlier(draft.knowledge),
       active: Object.fromEntries(Object.entries(draft.active || {}).filter(([, step]) => step < number)),
     };
     const module = modules.find(item => number >= item.start && number <= item.end);
     next.active[module.id] = number;
     if (number === 1) {
+      delete next.purposeAnswer;
       next.bounds = null;
       next.pendingBounds = null;
       next.purposes = [];
     }
     if (number <= 4) next.surveyPoints = [];
+    if (number <= 3) delete next.referenceAnswers;
     if (number <= 10) delete next.objectAssets;
     if (number <= 5) {
       delete next.flightSettings;
@@ -909,7 +1020,7 @@ globalThis.cityExperiment = (() => {
     return next;
   }
 
-  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
+  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, purposeQuiz, materials, importedMaterials, referenceQuiz, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, rtkBase, poleHeight, simulateBaseline, reduceBaseline, surveyPointsInBounds, completeSurvey, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
 })();
 
 ;
@@ -982,37 +1093,55 @@ globalThis.surveyWork = (() => {
     ui.hint('在主画面的航拍底图上圈定范围，再应用测区。后续的道路、建筑、河道和设备均按所选边界显示。');
   }
 
-  async function inspectFlightImage(bounds, url) {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'device-dialog source-dialog flight-image-dialog';
-    dialog.setAttribute('aria-label','检查采集图像');
-    const close = action(dialog,'关闭 ×',() => dialog.close());
-    close.className = 'dialog-close';
-    const feedback = element('p',dialog,'正在加载测区航拍图…');
+  // Keep one cropped canvas for both the controller and its enlarged view.
+  function showFlightImage(ui,bounds,summary) {
+    const preview=element('figure',ui.map,undefined,'flight-preview');
+    const city=ui.map.querySelector('.interactive-city');
+    if(city)city.hidden=true;
+    const feedback=element('p',preview,'正在加载测区航拍图…');
     feedback.setAttribute('role','status');
-    document.body.append(dialog);
-    dialog.addEventListener('close',() => dialog.remove(),{once:true});
-    dialog.showModal();
-
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      if (!dialog.open) return;
-      const {x,y,width,height} = citySurveyMap.imageCrop(bounds,image.naturalWidth,image.naturalHeight);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(width);
-      canvas.height = Math.round(height);
+    const inspect=action(ui.status,'检查图像',()=>{
+      const dialog=document.createElement('dialog');
+      dialog.className='device-dialog source-dialog flight-image-dialog';
+      dialog.setAttribute('aria-label','检查采集图像');
+      action(dialog,'关闭 ×',()=>dialog.close()).className='dialog-close';
+      document.body.append(dialog);
+      dialog.append(preview);
+      dialog.addEventListener('close',()=>{
+        if(ui.map.isConnected)ui.map.append(preview);
+        dialog.remove();
+      },{once:true});
+      dialog.showModal();
+    });
+    inspect.className='flight-inspect';
+    inspect.setAttribute('aria-haspopup','dialog');
+    inspect.disabled=true;
+    const image=new Image();
+    image.onload=()=>{
+      if(!preview.isConnected)return;
+      const {x,y,width,height}=citySurveyMap.imageCrop(bounds,image.naturalWidth,image.naturalHeight);
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.round(width);
+      canvas.height=Math.round(height);
       canvas.setAttribute('role','img');
       canvas.setAttribute('aria-label','第 1 步所选测区的连续航拍影像');
       canvas.getContext('2d').drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
-      feedback.hidden = true;
-      dialog.append(canvas);
-      const size = [bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ].map(value=>Number(value.toFixed(1)));
-      element('p',dialog,'第 1 步已选测区 · '+size.join(' × ')+' m','flight-image-size');
-    } catch {
-      feedback.textContent = '暂时无法加载测区航拍图。请关闭后重试。';
-    }
+      preview.replaceChildren(canvas);
+      const size=[bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ].map(value=>Number(value.toFixed(1)));
+      element('figcaption',preview,'测区航拍影像 · '+size.join(' × ')+' m','flight-image-size');
+      inspect.disabled=false;
+    };
+    image.onerror=()=>{
+      if(!preview.isConnected)return;
+      feedback.textContent='暂时无法加载航拍图。';
+      action(feedback,'重新加载',()=>{feedback.textContent='正在加载测区航拍图…';image.src=ui.photoUrl(0);});
+    };
+    image.src=ui.photoUrl(0);
+    return ()=>{
+      preview.remove();
+      if(city)city.hidden=false;
+      summary.textContent='蓝框表示照片图幅，颜色越深，影像重叠越多。';
+    };
   }
 
   function flight(ui) {
@@ -1048,21 +1177,23 @@ globalThis.surveyWork = (() => {
       ui.paintFlight(plan.footprints);
       return plan;
     }
+    let leavePreview;
     for (const [,input] of inputs) {
       input.addEventListener('input',() => {
+        leavePreview?.();
+        leavePreview=null;
         ui.updateFlightSettings(readSettings());
         draw();
         if (ui.chosen) ui.say('参数已调整，请按新参数飞行采集。');
       });
       input.addEventListener('change',ui.saveFlightSettings);
     }
-    ui.hint('图中蓝色框表示照片图幅，颜色较深的区域表示多张照片重叠。');
-    const {passes,footprints} = draw();
-    if (ui.completed.has('capture')) {
+    const captured=ui.completed.has('capture');
+    const summary=ui.hint(captured?'查看航拍成果，点平板右上角的 × 进入下一步。':'蓝框表示照片图幅，颜色越深，影像重叠越多。');
+    const {passes,footprints}=draw();
+    if(captured) {
       ui.say('已采集 '+passes.length+' 条航带、'+footprints.length+' 幅模拟影像。 ');
-      const inspect = action(ui.status,'检查图像',() => inspectFlightImage(bounds,ui.photoUrl(0)));
-      inspect.className = 'flight-inspect';
-      inspect.setAttribute('aria-haspopup','dialog');
+      leavePreview=showFlightImage(ui,bounds,summary);
     }
   }
 
@@ -1766,6 +1897,7 @@ globalThis.monitoringWork=(()=>{
       clearTimeout(timer);
       const incident=ui.trafficCase();
       inspect.hidden=Boolean(incident);
+      inspect.disabled=Boolean(incident)||ui.locked||ui.done;
       detail.hidden=!incident;
       footage.hidden=!incident||incident.stage==='detail';
       review.hidden=!footage.hidden;
@@ -1876,6 +2008,133 @@ globalThis.cityFieldwork={
   requirements:{...surveyWork.requirements,...monitoringWork.requirements},
 };
 
+// The browser previews the same rubric the server applies to committed records.
+// Steps 1 and 3 keep their existing multi-select and paired datum questions.
+globalThis.cityAssessment = (() => {
+  const bank = {};
+  function question(step, id, points, phase, title, prompt, choices, correct, explanation) {
+    const options=choices.map((text,i)=>['ABCD'[i],text]);
+    bank[step]={step,id,points,phase,title,prompt,options,correct,explanation};
+  }
+  question(2,'terrain',1,'brief','沿河步道的低点',
+    '组长问：“先帮我找找，哪段步道可能先积水。柜子里有三张图，想比较地面高低，你会先翻哪张？”',
+    ['CAD 总平面图，比较建筑的占地面积','交通网络图，比较道路节点的度数','数字高程模型，比较沿线地面高程','交通网络图，比较各段道路的限速'],'C',
+    '数字高程模型（DEM）记录地表高程。沿步道取样能找出低点，判断是否积水还需核对水位基准、排水和连通条件。');
+  question(4,'pole',2,'brief','杆高差了十厘米',
+    '组长问：“流动站天线高程已经算好。杆子实际高 2.00 m，手簿却填成 1.90 m。杆子竖直，其他条件不变，解算出的地面高程会怎样？”',
+    ['偏低 0.10 m','偏高 0.10 m','仅平面坐标偏移 0.10 m','固定解会自动消除杆高误差'],'B',
+    '地面高程要从天线参考点高程中减去杆高。少减了 0.10 m，地面就会被抬高 0.10 m。固定解也无法纠正输入错误。');
+  question(5,'gsd',1,'launch','桥面细节能看清吗',
+    '同一台相机垂直摄影，地面平坦。若相对航高从 100 m 降至 80 m，原来 5 cm/像素的地面采样距离（GSD）约变成多少？',
+    ['6.25 cm/像素','5 cm/像素','3.2 cm/像素','4 cm/像素'],'D',
+    '同一焦距和像元尺寸下，GSD 与相对航高成正比。5 × 80 ÷ 100 = 4 cm/像素。分辨率提高，但单幅覆盖范围也变小了。');
+  question(6,'occlusion',1,'review','蓝框盖住了，岸脚就拍到了吗',
+    '航片图幅覆盖了整段河岸，但相邻影像里同一段岸脚都被树冠挡住。要补出这段岸脚的三维形状，哪组影像最有用？',
+    ['从岸脚可见的不同机位补拍有重叠的倾斜影像','原机位重复拍摄，增大数码变焦','只提高同一张航片的锐度','重复导入遮挡区的垂直影像，增加相片数量'],'A',
+    '图幅覆盖表示拍到了这片区域。三维重建还要求同一点在不同视角下可见并能匹配，遮挡需要通过改变视线解决。');
+  question(7,'gcp',2,'brief','三个点该怎么连',
+    '组长问：“两座桥的栏杆几乎一样。给点云找控制点时，怎样才能把模型稳稳地放回街区？”',
+    ['把三个点都放在同一段笔直栏杆上','把独立检查点也用来拟合，使误差更小','匹配分散、不共线的同名实测点，保留独立检查点','按两个图层的点号顺序直接配对'],'C',
+    '同名点指向同一个实物位置。分散的约束能稳定确定空间变换，独立检查点则用来发现错配和残余误差。');
+  question(8,'surface',1,'brief','桥面为什么透光',
+    '组长问：“点云里的点都有颜色，但从桥面点的缝隙仍能看到河水。哪项操作能先让这些点形成连续表面？”',
+    ['将点云整体平移到河面上','按几何邻接关系构建三角网','为每个点增加一个建筑编号','只给点云叠加更高清的照片'],'B',
+    '三角网用面片表达几何表面，纹理映射再将照片贴到面片上。外观修复不能代替几何精度检查。');
+  question(9,'residual',2,'brief','检查点偏了多远',
+    '组长递来一组试算读数。同一检查点的模型坐标减去实测坐标，ΔX 为 3 cm，ΔY 为 −4 cm，ΔH 为 12 cm。这个点的平面位置误差是多少？',
+    ['5 cm','7 cm','12 cm','13 cm'],'A',
+    '平面误差取两个水平分量的平方和再开方，√(3² + 4²) = 5 cm。12 cm 是高程差，13 cm 则是三维距离。');
+  question(10,'identity',1,'brief','桥改名以后',
+    '组长问：“临江桥明年可能换名字，也可能重铺桥面。要让历次巡检记录还能找到同一座桥，用什么做关联键最稳妥？”',
+    ['桥的当前名称','桥面纹理文件名','每次重建后网格的排列序号','建档时分配并持续维护的唯一对象编号'],'D',
+    '单体化让桥梁能被独立选取。稳定的对象编号可以跨名称和模型版本关联属性、观测与维修记录。');
+  question(11,'inventory',1,'review','同一栋楼的两台探测器',
+    '同一楼层有两台同型号探测器，采样字段也相同。要让值班员从告警追到具体设备，台账中应保留哪组信息？',
+    ['型号、出厂批次、报警颜色','设备唯一编号、安装位置、测量量及单位','楼层编号、当前温度、上传频率','设备照片、信号强度、今日最大值'],'B',
+    '型号和某次读数都可能相同。唯一编号用于追踪设备，安装位置用于现场核查，测量量和单位说明读数含义。');
+  question(12,'association',2,'review','摄像头拍的是哪条路',
+    '摄像头装在楼外，离楼墙只有 2 m，镜头却对准路口。要把车速归入正确的道路对象，应先核对什么？',
+    ['镜头视场、监测方向与道路对象的空间关系','摄像头到最近建筑中心的直线距离','台账中位置最靠前的道路编号','与其他摄像头相近的采样频率'],'A',
+    '安装点描述设备在哪里，观测对象描述它在监测什么。结合视场与路段方向确认后，才能用设备和路段的编号建立关联。');
+  question(13,'eventTime',1,'review','晚到的观测',
+    '一条水位记录在 08:00:00 采集，网络延迟让它到 08:00:09 才入库。摄像头与水位计时钟已同步，回看同一时刻的现场应怎样配对？',
+    ['按入库时间找 08:00:09 的画面','把两个时间取平均再配对','按采集时间找 08:00:00 的画面，另存到达时间','只要两个数据包相邻到达就配对'],'C',
+    '采集时刻描述事件发生的时间。到达时刻可用于估计链路延迟，直接用它配对会把迟到的数据放错时间窗。');
+  question(14,'cleaning',3,'review','交班前复核清洗记录',
+    '温度通道用 999 ℃ 表示缺测，同时出现一对设备编号、帧号和采样时刻完全相同的视频记录。按本次实验的清洗规则，哪份日志可以签字？',
+    ['把 999 ℃ 改成 0 ℃，两帧都保留','删除该秒内所有设备的温度和视频记录','用另一栋楼的温度替换 999 ℃，视频按秒只留一帧','标记缺测，用同设备前次有效值补算并留痕，重复帧只计一次'],'D',
+    '异常占位值要与真实的零度区分开。补算值需要保留来源。同一时刻可能有多个有效视频帧，去重还要核对来源和帧号。');
+  question(15,'tracking',1,'brief','一辆车经过十二帧',
+    '组长问：“同一辆车连续出现在 12 帧里。我想知道有多少辆车通过停止线，你会怎么数？”',
+    ['累计每一帧的检测框数','跨帧关联成轨迹，按指定方向的过线事件去重计数','只数最后一帧还在画面里的车','相同颜色的检测框只算一辆车'],'B',
+    '目标检测给出单帧位置，跟踪把不同帧中的同一目标连起来。按轨迹和方向统计过线事件能避免把驻留车辆反复计数。');
+  question(16,'fusion',2,'review','合并后凭什么相信这条记录',
+    '融合表中两台设备的采样秒数完全相同，位置却分属两个路口。为了让结果可追溯，应该怎样组织记录？',
+    ['仅按采样秒数连接，产生所有组合','按生成文件的顺序逐行拼接','先核对空间对象与采样窗口，再保留来源设备和原记录编号','先对两个路口求平均，再把结果填回每个路口'],'C',
+    '相同的采样时刻不代表同一地点。先确认对象，再做时间对齐，保留来源编号，值班员才能查回具体证据。');
+  question(17,'fireEvidence',1,'review','能把两处报警拼起来吗',
+    '复盘另一组模拟读数。五分钟内甲楼探测器测到 70 ℃ 但未检出烟雾，乙楼探测器检出烟雾但只有 25 ℃。按站内“同一探测器高温且有烟”规则，能确认哪栋楼满足条件？',
+    ['两栋都未同时满足，应分别保留异常并核查','甲楼满足，可用乙楼的烟雾补齐','乙楼满足，可用甲楼的高温补齐','同一时间窗足以认定两栋都满足'],'A',
+    '联合条件必须在规定的观测对象和时间范围内成立。跨楼拼接会产生误报。这里检验的是课程仿真规则。');
+  question(18,'trafficGap',2,'review','少了一条车速记录',
+    '三个时段的样本车速依次为 40、25、15 km/h。若最后一条丢失，按本实验“仅对有效样本求算术平均，低于 30 km/h 判为拥堵”的规则，复算后该怎么记录？',
+    ['平均 21.7 km/h，判为拥堵','平均 26.7 km/h，结论不变','平均 32.5 km/h，足以认定拥堵已消除','平均 32.5 km/h，未触发阈值，注明缺测可能改变判断'],'D',
+    '仅剩两个有效样本，(40 + 25) ÷ 2 = 32.5。原三条均值约 26.7，丢失低速样本会改变判定，不能据此断定现场已恢复。');
+  question(19,'bankDepth',2,'review','怎么回答步道上的居民',
+    '西岸水尺读数 130 cm，该处岸面在同一零点上方 100 cm。假定水已漫上步道且水面连通，按本次演练积水深度超过 10 cm 为重度，应该报什么？',
+    ['水深 130 cm，重度','水深 30 cm，重度','水深 10 cm，轻度','河水上涨了 35 cm，因此积水深 35 cm'],'B',
+    '先把水位和岸面换到同一基准，130 − 100 = 30 cm。水位涨幅与路面积水深度是两个量，这一处的结果也不能代表整条步道。');
+  const expectedSeconds=[90,90,150,240,100,180,150,90,120,180,210,120,90,240,120,120,150,150,150,600];
+  const actions=[
+    '划定测区','查阅三份资料','统一三图基准','布点与 RTK 量测','设置航线并采集',
+    '核查覆盖并完成补拍','匹配控制点并平差','建网、贴图与修模','量测三个检查点并生成报告','完成楼栋和桥梁建档',
+    '定位并登记五台设备','核对设备与观测对象','接通观测数据流','清洗与时间对齐各 6 分，共',
+    '复核视频特征','按对象和时间融合数据','核查报警、处置并回看记录','核对三窗车速并处置','复核水位并完成警戒和告知'
+  ];
+  function read(values, through=19) {
+    const valid={};
+    for (const q of Object.values(bank)) {
+      const answer=values?.[q.step];
+      if (q.step<=through && q.options.some(([id])=>id===answer)) valid[q.step]=answer;
+    }
+    return valid;
+  }
+  function mark(n,selected) {
+    const q=bank[n];
+    if (!q) return null;
+    const get=key=>q.options.find(([id])=>key===id)?.[1];
+    if (!get(selected)) return null;
+    const score=selected===q.correct?q.points:0;
+    const practice=cityScenarios.weights[n-1]-q.points;
+    return {id:q.id,title:q.title,selected,choice:get(selected),correct:q.correct,answer:get(q.correct),
+      theory:score,theoryMax:q.points,practice,score:practice+score,
+      scoringModel:actions[n-1]+' '+practice+' 分。「'+q.title+'」首次答对得 '+q.points+' 分，答错得 0 分。'};
+  }
+  function reportParts(value) {
+    return cityReportData.sections.map(({key,title},i)=>{
+      const text=(value?.[key]||[]).map(block=>block.text || '').join('').replace(/\s/g,'');
+      const chars=Array.from(text).length;
+      return {section:title,chars,score:chars?[3,4,3][i]:0};
+    });
+  }
+  function preview(draft) {
+    // Missing items on already-committed steps predate the new assessment.
+    const rows=cityExperiment.steps.map(({number:n,title},i)=>{
+      const max=cityScenarios.weights[i];
+      let grade=mark(n,draft.knowledge?.[n]);
+      if(n===1 && draft.purposeAnswer?.length)grade=cityExperiment.purposeQuiz.grade(draft.purposeAnswer,true);
+      if(n===3 && draft.referenceAnswers?.plane)grade=cityExperiment.referenceQuiz.grade(draft.referenceAnswers,true);
+      const report=n===20?reportParts(draft.writtenReport).reduce((a,p)=>a+p.score,0):0;
+      const points=grade?.score??(n===20?report:max);
+      return {number:n,title,points,max,theory:grade?.theory??0,practice:points-(grade?.theory??0)-report,report,
+        questions:grade?(n===3?2:1):0};
+    });
+    const sum=k=>rows.reduce((a,row)=>a+row[k],0);
+    return {rows,score:sum('points'),theory:sum('theory'),practice:sum('practice'),report:sum('report'),questions:sum('questions')};
+  }
+  return {bank,read,mark,reportParts,preview,expectedSeconds};
+})();
+
 ;
 // scripts/ilab-core.js
 'use strict';
@@ -1921,7 +2180,21 @@ function createIlabCore({ createHash, randomUUID }) {
           const messages = { 1: '换票参数不完整。', 2: '课程签名校验失败，请联系课程管理员核对正式平台配置。', 3: '入场票据已过期，请从实验空间重新进入。', 4: '入场票据无效，请从实验空间重新进入。' };
           if (messages[code]) throw new LabError(messages[code], [3, 4].includes(code) ? 401 : 502, code);
         }
+        if (path === 'data_upload') {
+          const messages={
+            2:'回传凭证已过期，请重新从实验空间进入。',3:'实验编号与登录凭证不匹配。',4:'登录账号与实验空间凭证不匹配。',
+            5:'回传凭证无效，请从实验空间重新进入。',6:'实验空间未通过成绩字段或 AI 过程数据校验。',
+            8:'请核对实验时间及是否已有同一记录。',11:'请核对步骤字段、得分和计时。',14:'实验步骤数量不足。',
+            15:'该实验编号已有回传记录，正在核对。',17:'实验空间暂未开放本课程的回传接口。',18:'令牌已达调用上限，请从实验空间重新进入。'
+          };
+          if(messages[code])throw new LabError('实验空间返回码 '+code+'。'+messages[code],502,code);
+        }
         throw new LabError('实验空间接口未成功' + (code === null ? '。' : '，返回码 ' + code + '。'), 502, code);
+      }
+      if(path==='data_get')throw new LabError('实验空间没有返回可核对的成绩列表。',502);
+      if(['data_upload','attachment_upload'].includes(path) &&
+          !(typeof object.id==='string' && object.id.trim() || Number.isSafeInteger(object.id) && object.id>0)){
+        throw new LabError('实验空间未返回有效回执，请重试以核对结果。',502);
       }
       return object;
     }
@@ -2031,10 +2304,15 @@ function createIlabCore({ createHash, randomUUID }) {
     const bounds = checkedBounds(draft.bounds === undefined ? oldBounds : draft.bounds);
     const pendingBounds = checkedBounds(draft.pendingBounds);
     const selectedPurposes = draft.purposes ?? attempt.draft.purposes;
-    const purposes = globalThis.cityExperiment.purposes
+    const selectedIds = globalThis.cityExperiment.purposes
       .filter(([id]) => Array.isArray(selectedPurposes) && selectedPurposes.includes(id))
       .map(([id]) => id);
-    if (action?.step === 1 && !purposes.length) {
+    const purposeQuiz=cityExperiment.purposeQuiz;
+    const savedPurpose=purposeQuiz.read(attempt.draft.purposeAnswer);
+    const purposeAnswer=savedPurpose.length?savedPurpose:previous[0]?[]
+      :purposeQuiz.read(draft.purposeAnswer ?? (action?.step===1 ? selectedIds : []));
+    const purposes=purposeAnswer.length?purposeQuiz.applied(purposeAnswer):selectedIds;
+    if (action?.step === 1 && (!purposes.length || (!previous[0] && !purposeAnswer.length))) {
       throw new LabError('请至少勾选一个系统用途。');
     }
     const geometryChanged = JSON.stringify(bounds) !== JSON.stringify(oldBounds);
@@ -2047,6 +2325,20 @@ function createIlabCore({ createHash, randomUUID }) {
     const changed = action && action.step <= previous.length &&
       (answers[action.step - 1] !== previous[action.step - 1] || geometryChanged || flightChanged);
     const lastAccessible = changed ? action.step : Math.min(answers.length + 1, steps.length);
+    // Only the next unlocked step may contribute a new answer. Ignore any
+    // scores, future answers or replacements supplied by the client.
+    const knowledge=cityAssessment.read(attempt.draft.knowledge,lastAccessible);
+    const current=previous.length+1;
+    if (current<=lastAccessible && cityAssessment.bank[current] && !knowledge[current]) {
+      const selected=cityAssessment.read(draft.knowledge,current)[current];
+      if (selected) knowledge[current]=selected;
+    }
+    // Preserve the first recorded choice for each question. Committed legacy
+    // steps have no quiz and keep their original scoring model.
+    const quiz=cityExperiment.referenceQuiz;
+    const referenceAnswers=lastAccessible>=3 && previous.length>=2
+      ? quiz.read(previous[2]?undefined:draft.referenceAnswers,attempt.draft.referenceAnswers)
+      : {};
     let writtenReport;
     if(lastAccessible===20 && (draft.writtenReport ?? attempt.draft.writtenReport)){
       try { writtenReport=cityReportData.read(draft.writtenReport ?? attempt.draft.writtenReport); }
@@ -2055,10 +2347,14 @@ function createIlabCore({ createHash, randomUUID }) {
     // A queued save from the former retest page can still carry its original evidence.
     const reportMarks = draft.tasks?.[20];
     const priorReport = report && Array.isArray(reportMarks) && ['perturb','rerun','report'].every(id=>reportMarks.includes(id));
-    if (action?.step===20 && !writtenReport && !priorReport) throw new LabError('请保存实验报告。');
+    if (action?.step===20 && !priorReport) checkReport(writtenReport);
     const surveyPoints = lastAccessible >= 4 ? surveyPointsInBounds(draft.surveyPoints ?? attempt.draft.surveyPoints, bounds) : [];
     if (action?.step === 4 && answers[3] === 'field' && surveyPoints.length !== surveyLimit * 2) {
       throw new LabError('请先布设 3 个控制点和 3 个检查点。');
+    }
+    if (action?.step === 4 && answers[3] === 'field' &&
+        surveyPoints.some(point=>typeof point.rtk==='boolean') && !surveyPoints.every(point=>point.rtk)) {
+      throw new LabError('请先完成一个点位的 RTK 实操，并接收外业组的其余点位记录。');
     }
     if (action?.step === 7 && answers[6] === 'anchored' &&
         !controlsCanLocate(alignmentControls(surveyPoints,bounds,answers[3]),bounds)) {
@@ -2106,13 +2402,26 @@ function createIlabCore({ createHash, randomUUID }) {
         throw new LabError('请按实验步骤依次操作。');
       }
       const old = attempt.records[index];
+      if (!old && cityAssessment.bank[action.step] && !knowledge[action.step]) {
+        throw new LabError('请先提交第 '+action.step+' 步的知识题。');
+      }
+      if (action.step===3 && !old && !quiz.grade(referenceAnswers,false).complete) {
+        throw new LabError('请先回答平面坐标框架和高程框架两道题。');
+      }
       const bound = old?.endTime ?? attempt.records[index - 1]?.endTime ?? attempt.createdAt;
-      const started = Number.isSafeInteger(action.startedAt) ? Math.min(now, Math.max(bound, action.startedAt)) : now;
-      const elapsed = Math.max(1, Math.ceil((now - started) / 1000));
+      // Retain the actual end of queued work within the server-observed window.
+      const ended=Number.isSafeInteger(action.endedAt) && action.endedAt>bound && action.endedAt<=now
+        ? action.endedAt : now;
+      const started=Number.isSafeInteger(action.startedAt) && action.startedAt<ended
+        ? Math.max(bound,action.startedAt) : bound;
+      const elapsed = Math.max(1, Math.floor((ended - started) / 1000));
       attempt.records.length = answers.length;
       attempt.records[index] = {
         ...(action.step===20 && priorReport ? {report} : {}),
-        startTime: old?.startTime ?? started, endTime: now, minute, tasks: tasks[action.step] || [],
+        ...(action.step===1 && purposeAnswer.length ? {purposeAnswer:[...purposeAnswer]} : {}),
+        ...(action.step===3 && referenceAnswers.plane ? {referenceAnswers:{...referenceAnswers}} : {}),
+        ...(knowledge[action.step]?{knowledgeAnswer:knowledge[action.step]}:{}),
+        startTime: old?.startTime ?? started, endTime: ended, minute, tasks: tasks[action.step] || [],
         timeUsed: (old?.timeUsed ?? 0) + elapsed, repeatCount: (old?.repeatCount ?? 0) + 1,
       };
     } else if (previous.length !== answers.length || answers.some((answer, index) => answer !== previous[index])) {
@@ -2125,6 +2434,9 @@ function createIlabCore({ createHash, randomUUID }) {
     const trafficCase=lastAccessible>=18&&cityScenarios.normalizeTrafficCase(draft.trafficCase);
     const trafficDraft=lastAccessible>=18&&cityScenarios.forStartTime(streamTime).trafficDraft(draft.trafficDraft);
     attempt.draft = { stepVersion: 2, answers, choices, active, minute, tasks, bounds, pendingBounds, purposes, surveyPoints,
+      knowledge,
+      ...(purposeAnswer.length?{purposeAnswer}:{}),
+      ...(referenceAnswers.plane?{referenceAnswers}:{}),
       ...(streamTime?{streamTime}:{}),
       ...(streamPose?{streamPose}:{}),
       ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
@@ -2140,27 +2452,53 @@ function createIlabCore({ createHash, randomUUID }) {
     };
   }
 
+  function checkReport(report) {
+    const missing=cityAssessment.reportParts(report).find(part=>!part.chars);
+    if(missing)throw new LabError('请先填写报告中的“'+missing.section.slice(2)+'”，或先保存草稿。');
+  }
+
   function buildResult(attempt, username, appid, title = '数字孪生城市多源数据融合与智能态势感知虚拟仿真实验') {
     const { draft, records } = attempt;
     const observations=cityScenarios.forAttempt(draft);
     if (draft.answers.length !== steps.length || records.length !== steps.length || steps.some((_, index) => !records[index])) {
       throw new LabError('请完成全部 ' + steps.length + ' 步后再提交。');
     }
-    const startTime = records[0].startTime;
-    const endTime = Math.max(...records.map(record => record.endTime));
-    const recordedSeconds = records.reduce((total, record) => total + record.timeUsed, 0);
-    const timeUsed = Math.min(recordedSeconds, Math.max(1, Math.ceil((endTime - startTime) / 1000)));
+    if(typeof title!=='string' || !title.trim() || title.length>100) throw new LabError('实验名称须为 1 至 100 个字符。');
+    if (!records[19].report) checkReport(draft.writtenReport);
     const scoredSteps = steps.map(({ number, title, options }, index) => {
       const answer = draft.answers[index];
-      const { minute, tasks, report, ...record } = records[index];
+      const { minute, tasks, report, purposeAnswer, referenceAnswers, knowledgeAnswer,
+        startTime:measuredStart, endTime:measuredEnd, repeatCount } = records[index];
+      if(![measuredStart,measuredEnd].every(t=>Number.isSafeInteger(t)&&String(t).length===13) ||
+          measuredStart>measuredEnd || !Number.isSafeInteger(repeatCount) || repeatCount<1){
+        throw new LabError('第 '+number+' 步的时间或操作记录异常，请核对。');
+      }
+      // The platform expects a nonzero whole-second interval. For a quick
+      // confirmation use the last second, bounded by login and submission.
+      const timeUsed=Math.max(1,Math.floor((measuredEnd-measuredStart)/1000));
+      const startTime=Math.min(measuredStart,Math.max(attempt.createdAt ?? measuredStart,measuredEnd-1000));
+      const endTime=startTime+timeUsed*1000;
+      if(endTime>Date.now())throw new LabError('操作时间尚不足一秒，请稍后再提交。');
+      const quiz=number===1 && purposeAnswer ? cityExperiment.purposeQuiz.grade(purposeAnswer,true)
+        :number===3 && referenceAnswers ? cityExperiment.referenceQuiz.grade(referenceAnswers,true)
+        :cityAssessment.mark(number,knowledgeAnswer);
       const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
       const maxScore = cityScenarios.weights[index];
       const rubric=number===20 && tasks.includes('rerun') ? priorReportRubric : observations.rubric[number];
-      const score=rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore;
+      const parts=number===20 && draft.writtenReport && !report ? cityAssessment.reportParts(draft.writtenReport) : null;
+      const score=parts ? parts.reduce((sum,p)=>sum+p.score,0) :
+        quiz?.score ?? (rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore);
+      const evaluation=parts?'报告正文已填写 '+parts.filter(part=>part.chars).length+' / 3 节'
+        :quiz?'知识判断 '+quiz.theory+' / '+(maxScore-quiz.practice)+' 分，实操 '+quiz.practice+' 分'+
+          (quiz.theory+quiz.practice<maxScore?'，建议复习'+(quiz.title||title):'，回答正确'):'已完成';
       return {
-        seq: number, title, ...record, expectTime: 60, maxScore, score, evaluation: '已完成',
-        scoringModel: rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分',
+        seq:number,title,startTime,endTime,timeUsed,repeatCount,expectTime:cityAssessment.expectedSeconds[index],maxScore,score,evaluation,
+        remarks:modules.find(m=>number>=m.start && number<=m.end).name,
+        scoringModel:parts?'按报告正文完整性计分，实验原理 3 分、实验步骤 4 分、实验心得 3 分。空白章节不得分。'
+          :quiz?.scoringModel ?? (rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分'),
         ext_data: { choice: options.find(([id]) => id === answer)[1], window: times[minute],
+          ...(quiz?{[number===1?'purposeQuiz':number===3?'referenceQuiz':'knowledgeQuiz']:quiz}:{}),
+          ...(parts?{reportSections:parts}:{}),
           tasks, evidence, ...(number === 4 && answer === 'field' ? { surveyMeasurements: surveyRows(draft.surveyPoints ?? []) } : {}),
           ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
           ...(number>=11&&number<=19 ? {observations:observations.evidence(number,tasks)}:{}),
@@ -2174,9 +2512,16 @@ function createIlabCore({ createHash, randomUUID }) {
           ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
       };
     });
+    const knowledgeScore=scoredSteps.reduce((sum,{ext_data:e})=>sum+((e.knowledgeQuiz||e.purposeQuiz||e.referenceQuiz)?.theory??0),0);
+    const score=scoredSteps.reduce((sum, step) => sum + step.score, 0);
+    const reportScore=scoredSteps.at(-1).score;
+    const startTime=Math.min(...scoredSteps.map(step=>step.startTime));
+    const endTime=Math.max(...scoredSteps.map(step=>step.endTime));
+    const timeUsed=Math.max(1,Math.floor((endTime-startTime)/1000));
     return {
-      username, title, status: 1, score: scoredSteps.reduce((sum, step) => sum + step.score, 0),
+      username, title, status:1, score,
       startTime, endTime, timeUsed, appid, originId: attempt.originId, steps: scoredSteps,
+      ext_data:{knowledgeScore,practiceScore:score-reportScore-knowledgeScore,reportScore},
       ai_data: { ai_call_count: 0, ai_models_used: [], ai_usage_scenarios: [] },
     };
   }
@@ -2185,7 +2530,7 @@ function createIlabCore({ createHash, randomUUID }) {
     const { draft, originId, submission, report } = attempt;
     return {
       draft, originId, curriculumVersion: attempt.curriculumVersion, revision: attempt.revision || 0,
-      submission: submission ? { status: submission.status, receipt: submission.receipt } : null,
+      submission: submission ? { status: submission.status, receipt: submission.receipt, score:submission.payload?.score } : null,
       report: report ? { receipt: report.receipt } : null,
     };
   }
@@ -2262,9 +2607,12 @@ function createIlabCore({ createHash, randomUUID }) {
       return true;
     }
 
-    async function submit(student, attempt) {
+    async function submit(student, attempt, revision) {
       if (attempt.submission?.status === 'complete') return;
       if (!attempt.submission) {
+        if(revision!=null && revision!==String(attempt.revision||0)){
+          throw new LabError('成绩核对后记录已变更，请刷新并重新核对。',409);
+        }
         attempt.submission = { status: 'ready', payload: buildResult(attempt, student.username, client.appid, title) };
         await persist();
       }
@@ -2275,7 +2623,7 @@ function createIlabCore({ createHash, randomUUID }) {
         const reply = await withToken(student, 2, token => client.upload(token, attempt.submission.payload));
         await markSubmitted(attempt, reply.id);
       } catch (error) {
-        if (error.code === 15) {
+        if (error.code === 15 || error.code === 8) {
           if (await reconcile(student, attempt)) return;
         } else if (error.code != null) {
           attempt.submission.status = 'ready';
@@ -2292,7 +2640,7 @@ function createIlabCore({ createHash, randomUUID }) {
         throw new LabError('请选择 PDF 实验报告。');
       }
       const bytes = await readPdf();
-      if (new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new LabError('请选择有效的 PDF 实验报告。');
+      if (bytes.length>5*1024*1024 || new TextDecoder().decode(bytes.subarray(0, 5)) !== '%PDF-') throw new LabError('请选择不超过 5 MiB 的 PDF 实验报告。');
       try {
         const uploaded = await withToken(student, 3, token => client.attach(token, attempt.originId, filename, bytes));
         attempt.report = { receipt: uploaded.id || attempt.originId };
@@ -2432,7 +2780,7 @@ async function handleApi(request, url, op, db, client, title) {
         if (progressOperation(attempt, data)) await persist();
         break;
       }
-      case 'submit': await service.submit(student, attempt); break;
+      case 'submit': await service.submit(student,attempt,url.searchParams.get('revision')); break;
       case 'report':
         await service.uploadReport(student, attempt, url.searchParams.get('filename'), () => readBody(request, 5 * 1024 * 1024));
         break;
@@ -2450,6 +2798,13 @@ async function handleApi(request, url, op, db, client, title) {
       }
     }
     return json({attempt:summary(attempt)});
+  } catch (error) {
+    // A lost acknowledgement can leave a frozen submission awaiting reconciliation.
+    if(error instanceof LabError && attempt.submission && ['submit','report'].includes(op) &&
+        url.searchParams.get('originId')===attempt.originId){
+      return json({error:error.message,code:error.code,attempt:summary(attempt)},error.status);
+    }
+    throw error;
   } finally {
     await db.prepare('UPDATE ilab_students SET lease=NULL,lease_until=0 WHERE student_key=? AND lease=?').bind(key, lease).run();
   }

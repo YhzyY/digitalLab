@@ -658,6 +658,7 @@ globalThis.monitoringWork=(()=>{
       clearTimeout(timer);
       const incident=ui.trafficCase();
       inspect.hidden=Boolean(incident);
+      inspect.disabled=Boolean(incident)||ui.locked||ui.done;
       detail.hidden=!incident;
       footage.hidden=!incident||incident.stage==='detail';
       review.hidden=!footage.hidden;

@@ -1,6 +1,6 @@
 'use strict';
 
-// Load the bundled PDF writer only when the student requests a download.
+// The local export and the iLab attachment share the same PDF generator.
 let reportPdfLibrary;
 function loadReportPdfLibrary() {
   if (!reportPdfLibrary) {
@@ -19,7 +19,7 @@ function loadReportPdfLibrary() {
   return reportPdfLibrary;
 }
 
-async function downloadWrittenReportPdf(report, retest, model) {
+async function writtenReportFile(report, retest, model) {
   const {PDFDocument} = await loadReportPdfLibrary();
   const pdf = await PDFDocument.create();
   pdf.setTitle(cityReportData.title+' · 实验报告');
@@ -103,9 +103,14 @@ async function downloadWrittenReportPdf(report, retest, model) {
   }
   await finishPage();
   const bytes=await pdf.save();
-  const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+  return new File([bytes],'孪生城市多源数据融合与智能态势感知实验报告.pdf',{type:'application/pdf'});
+}
+
+async function downloadWrittenReportPdf(report, retest, model) {
+  const file=await writtenReportFile(report,retest,model);
+  const url=URL.createObjectURL(file);
   const link=document.createElement('a');
-  link.href=url; link.download='孪生城市多源数据融合与智能态势感知实验报告.pdf';
+  link.href=url; link.download=file.name;
   document.body.append(link); link.click(); link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }

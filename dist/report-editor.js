@@ -1,6 +1,6 @@
 'use strict';
 
-function mountWrittenReport({editor, guide, initial, locked, message, retest, model, persist}) {
+function mountWrittenReport({editor, initial, locked, done, remote, message, retest, model, persist, assess}) {
   const {sections, title, purpose} = cityReportData;
   const draft = cityReportData.read(initial);
   function node(parent, tag, text, cls) {
@@ -10,38 +10,50 @@ function mountWrittenReport({editor, guide, initial, locked, message, retest, mo
     parent.append(element);
     return element;
   }
-  function guideSection(heading, points) {
-    const section = node(guide,'section');
-    node(section,'h3',heading);
-    const list = node(section,'ul');
-    for (const point of points) node(list,'li',point);
-  }
-  guideSection('一、实验目的',['围绕本页给出的实验目的，说明观测数据如何支持城市事件判断。']);
-  for (const section of sections) guideSection(section.title+'（约 '+section.words+' 字）',section.tips);
-  guideSection('五、格式与保存',['截图应能辨认地点、时间或关键读数，并在正文中说明它支持哪项判断。','点击“保存”即可完成本步，之后仍可补充正文和截图并再次保存。导出 PDF 时会保留正文和截图。']);
-
+  const nav=node(editor,'nav',undefined,'report-tabs');
+  nav.setAttribute('aria-label','报告章节');
+  const pages=['实验目的',...sections.map(section=>section.title.slice(2))].map(title=>{
+    const button=node(nav,'button',title);
+    button.type='button';
+    return button;
+  });
   const fields = node(editor,'fieldset',undefined,'report-fields');
   fields.setAttribute('aria-label','实验报告正文');
   const sheet = node(fields,'div',undefined,'report-rows');
-  function row(label) {
+  function row(label,index=0) {
     const section = node(sheet,'div',undefined,'report-row');
+    section.dataset.page=index;
     const heading = node(section,'h3',label,'report-row-label');
     return {heading, body:node(section,'div',undefined,'report-cell')};
   }
   node(row('实验名称').body,'strong',title);
   node(row('一、实验目的').body,'p',purpose);
+  const rules=row('填写要求').body;
+  node(rules,'p','写清原理、操作步骤和实验心得。截图应能辨认地点、时间或读数，并在正文中说明它支持哪项判断。');
+  node(rules,'p','保存草稿后可继续编辑。完成三节正文后，点击「核对成绩」检查得分并确认交班。');
+  function selectPage(index) {
+    pages.forEach((button,i)=>button.setAttribute('aria-pressed',String(index===i)));
+    for(const section of sheet.children)section.hidden=Number(section.dataset.page)!==index;
+    fields.scrollTop=0;
+  }
+  pages.forEach((button,i)=>button.onclick=()=>selectPage(i));
   const footer = node(editor,'div',undefined,'report-footer');
   const status = node(footer,'p',message || '', 'report-status');
   status.setAttribute('role','status');
   const actions = node(footer,'div',undefined,'report-actions');
-  const saveButton = node(actions,'button','保存','button');
+  const saveButton = node(actions,'button',done?'保存修改':'保存草稿','button secondary');
+  saveButton.hidden=locked;
   const pdfButton = node(actions,'button','导出 PDF','button secondary');
+  const review = node(actions,'button',locked||(!remote&&done)?'查看成绩':'核对成绩','button');
+  review.dataset.reviewScore='';
   let busy = false;
   function setBusy(value) {
     busy = value;
     fields.disabled = locked || busy;
     saveButton.disabled = locked || busy;
     pdfButton.disabled = busy;
+    review.disabled = busy;
+    pages.forEach(page=>page.disabled=busy);
     editor.setAttribute('aria-busy',String(value));
   }
   setBusy(false);
@@ -65,9 +77,10 @@ function mountWrittenReport({editor, guide, initial, locked, message, retest, mo
     } catch { throw new Error('无法读取这张截图，请选择 PNG、JPEG 或 WebP 图片。'); }
     finally { URL.revokeObjectURL(url); }
   }
-  for (const {key, title:heading, words} of sections) {
-    const {heading:label, body} = row(heading);
+  for (const [index,{key, title:heading, words,tips}] of sections.entries()) {
+    const {heading:label, body} = row(heading,index+1);
     node(label,'small','约 '+words+' 字');
+    node(body,'p',tips.join(''),'report-tips');
     const contents = node(body,'div',undefined,'report-blocks');
     const toolbar = node(body,'div',undefined,'report-tools');
     const insert = node(toolbar,'button','插入截图');
@@ -146,11 +159,70 @@ function mountWrittenReport({editor, guide, initial, locked, message, retest, mo
     draw();
     if(locked)insert.hidden=true;
   }
+  selectPage(0);
   saveButton.onclick=async()=>{
     setBusy(true);
-    try {status.textContent=await persist(cityReportData.read(draft));}
+    try {status.textContent=await persist(cityReportData.read(draft),false);}
     catch(error){status.textContent=error.message;}
     finally {setBusy(false);}
+  };
+  review.onclick=()=>{
+    const handIn=!locked && (!done || remote);
+    const report=cityReportData.read(draft);
+    const missing=cityAssessment.reportParts(report).findIndex(part=>!part.chars);
+    if(handIn && missing!==-1){
+      selectPage(missing+1);
+      status.textContent='请先填写'+pages[missing+1].textContent+'，也可以先保存草稿。';
+      fields.querySelector('.report-row:not([hidden]) textarea').focus();
+      return;
+    }
+    const result=assess(report);
+    const dialog=node(editor,'dialog',undefined,'datum-quiz grade-review');
+    dialog.setAttribute('aria-labelledby','score-title');
+    const header=node(dialog,'header');
+    node(header,'span','滨河测绘站　/　交班核对');
+    node(header,'small',result.questions+' 道题');
+    node(dialog,'h2','实验成绩　'+result.score+' / 100 分').id='score-title';
+    const split=node(dialog,'div',undefined,'grade-split');
+    for(const [label,value] of [['知识判断',result.theory],['实验操作',result.practice],['报告完整性',result.report]]) {
+      const item=node(split,'div',label);
+      node(item,'strong',value+' 分');
+    }
+    const detail=node(dialog,'div',undefined,'grade-detail');
+    for(const module of cityExperiment.modules){
+      const group=node(detail,'details');
+      const rows=result.rows.slice(module.start-1,module.end);
+      const sum=k=>rows.reduce((s,r)=>s+r[k],0);
+      node(group,'summary',module.name+'　'+sum('points')+' / '+sum('max')+' 分');
+      for (const row of rows) {
+        const line=node(group,'div',undefined,'grade-row');
+        node(line,'span',row.number+'　'+row.title);
+        node(line,'b',row.points+' / '+row.max);
+        if(row.points<row.max)line.classList.add('missed');
+      }
+    }
+    const note=node(dialog,'p',handIn?(remote?'确认后提交成绩，再上传本次报告 PDF。实验空间接收成绩后将锁定本次实验。':'确认后在本机完成实验并保存报告。'):'可展开各环节查看步骤分数。');
+    note.setAttribute('role','status');
+    const buttons=node(dialog,'footer');
+    const back=node(buttons,'button',handIn?'返回修改':'返回报告');
+    back.onclick=()=>dialog.close();
+    if(handIn){
+      const confirm=node(buttons,'button',remote?'确认交班并回传':'确认交班');
+      confirm.dataset.confirmGrade='';
+      confirm.onclick=async()=>{
+        setBusy(true);
+        back.disabled=confirm.disabled=true;
+        note.textContent=remote?'正在保存记录并回传成绩和报告…':'正在保存实验结果…';
+        try{
+          await persist(report,true);
+          dialog.close();
+        }catch(error){note.textContent=error.message;}
+        finally {setBusy(false);back.disabled=confirm.disabled=false;}
+      };
+    }
+    dialog.oncancel=event=>{if(busy)event.preventDefault();};
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
   };
   pdfButton.onclick=async()=>{
     setBusy(true);

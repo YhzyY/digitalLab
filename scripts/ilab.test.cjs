@@ -2,7 +2,14 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createHash } = require('node:crypto');
-const { createClient, buildResult, createAttempt, currentAttempt, saveProgress } = require('./ilab.cjs');
+const { createClient, buildResult, createAttempt, currentAttempt, saveProgress, courseOperations } = require('./ilab.cjs');
+
+const correctKnowledge=Object.fromEntries(Object.values(cityAssessment.bank).map(q=>[q.step,q.correct]));
+const correctFrames={plane:'cgcs2000',height:'national85'};
+function draftWithQuiz(attempt) {
+  return {...structuredClone(attempt.draft),knowledge:{...correctKnowledge},referenceAnswers:{...correctFrames},
+    purposeAnswer:['traffic','water','facilities']};
+}
 
 const fieldPoints = [
   {kind:'control',x:-92,z:-38}, {kind:'control',x:-80,z:30}, {kind:'control',x:80,z:60},
@@ -28,7 +35,7 @@ test('object identities persist valid properties only on geometry inside the sel
 });
 
 test('registry saves a partial identity, requires both task types, and restores complete property records', () => {
-  const attempt=createAttempt(),draft=structuredClone(attempt.draft);
+  const attempt=createAttempt(),draft=draftWithQuiz(attempt);
   draft.purposes=['traffic'];draft.bounds={...globalThis.citySurveyMap.presets.block};draft.surveyPoints=fieldPoints;
   for (const step of globalThis.cityExperiment.steps.slice(0,9)) {
     draft.answers.push(step.number===1?'block':step.options[0][0]);
@@ -84,6 +91,31 @@ test('encodes the query and signs the original ticket and tokens', async () => {
   assert.deepEqual(report.body, Buffer.from('%PDF-example'));
 });
 
+test('a success code requires a receipt and duplicate submissions must match the frozen result',async()=>{
+  const attempt=createAttempt();
+  const student={username:'alice',credentials:{current:'example',expiresAt:Date.now()+60000}};
+  const payload={username:student.username,originId:attempt.originId,score:97,status:1,steps:[{seq:1}]};
+  attempt.submission={status:'ready',payload};
+  let existing=null,uploads=0;
+  const client=createClient({base:'https://ilab.test',appid:'10000',secret,fetch:async url=>{
+    if(url.pathname.endsWith('/data_get'))return Response.json({data:existing?[existing]:[]});
+    uploads++;
+    return Response.json({code:uploads===1?0:15});
+  }});
+  const service=courseOperations(client,undefined,async()=>{});
+  await assert.rejects(service.submit(student,attempt),/回执/);
+  assert.equal(attempt.submission.status,'sending');
+  existing={...payload,username:'another'};
+  await assert.rejects(service.submit(student,attempt),/返回码 15/);
+  existing={...payload,score:98};
+  await assert.rejects(service.submit(student,attempt),/内容与本站提交不符/);
+  existing={...payload,id:'verified'};
+  await service.submit(student,attempt);
+  assert.equal(uploads,2);
+  assert.equal(attempt.submission.receipt,'verified');
+  assert.equal(attempt.submission.status,'complete');
+});
+
 test('a returning student starts the current curriculum once and keeps the previous attempt', () => {
   for (const submission of [null, { status: 'sending', payload: { steps: [] } }, { status: 'complete', receipt: 'stored' }]) {
     const legacy = { originId: 'old', draft: { answers: ['core'] }, records: [{ repeatCount: 1 }], submission };
@@ -102,10 +134,11 @@ test('a returning student starts the current curriculum once and keeps the previ
 test('builds a full result with task evidence, actual operations and exactly 100 points', () => {
   const { steps, times } = globalThis.cityExperiment;
   const attempt = createAttempt();
+  attempt.createdAt-=300000;
   assert.equal(steps.length, 20);
   assert.throws(() => buildResult(attempt, 'test1', '10000'), new RegExp(steps.length + ' 步'));
-  const draft = structuredClone(attempt.draft);
-  draft.purposes = ['traffic'];
+  const draft = draftWithQuiz(attempt);
+  draft.purposes = [...draft.purposeAnswer];
   for (const step of steps) {
     if(step.number===13){
       draft.streamTime='14:58:37';
@@ -130,9 +163,10 @@ test('builds a full result with task evidence, actual operations and exactly 100
       empty.writtenReport=cityReportData.read();
       empty.answers.push(step.options[0][0]);
       const firstSave=structuredClone(attempt);
-      saveProgress(firstSave,{draft:empty,action:{step:20}});
-      assert.equal(firstSave.draft.answers.length,20);
-      assert.deepEqual(firstSave.records[19].tasks,['written']);
+      assert.throws(()=>saveProgress(firstSave,{draft:empty,action:{step:20}}),/实验原理/);
+      saveProgress(firstSave,{draft:{...empty,answers:empty.answers.slice(0,-1)}});
+      assert.equal(firstSave.draft.answers.length,19);
+      assert.equal(firstSave.records.length,19);
       assert.deepEqual(firstSave.draft.writtenReport,empty.writtenReport);
       const legacy=structuredClone(empty);
       delete legacy.writtenReport;
@@ -149,7 +183,9 @@ test('builds a full result with task evidence, actual operations and exactly 100
     draft.answers.push(step.options[0][0]);
     if (step.number === 4) draft.surveyPoints = fieldPoints;
     if (step.number === 1) draft.bounds = globalThis.citySurveyMap.presets[draft.answers[0]];
-    saveProgress(attempt, { draft, action: { step: step.number, startedAt: Date.now() - 1500 } });
+    const endedAt=attempt.createdAt+step.number*12000;
+    saveProgress(attempt, { draft, action: { step: step.number, startedAt: endedAt - 10453, endedAt } });
+    assert.equal(attempt.records.at(-1).endTime,endedAt);
   }
   // Preview a different option after completion. The result uses the submitted
   // step actions, while the student's unfinished review remains a draft.
@@ -161,7 +197,37 @@ test('builds a full result with task evidence, actual operations and exactly 100
   const payload = buildResult(attempt, 'test1', '10000');
   assert.equal(payload.status, 1);
   assert.equal(payload.score, 100);
+  assert.deepEqual(payload.ext_data,{knowledgeScore:30,practiceScore:60,reportScore:10});
+  assert.equal(cityAssessment.preview(attempt.draft).questions,20);
+  assert.equal(cityAssessment.preview(attempt.draft).score,payload.score);
+  assert.equal(payload.steps[19].ext_data.reportSections.length,3);
+  assert.doesNotMatch(JSON.stringify(payload),/逐点核对读数/);
+  const missed=structuredClone(attempt);
+  missed.records[13].knowledgeAnswer=missed.draft.knowledge[14]='A';
+  missed.draft.score=100;
+  const regraded=buildResult(missed,'test1','10000');
+  assert.equal(regraded.score,97);
+  assert.deepEqual(regraded.ext_data,{knowledgeScore:27,practiceScore:60,reportScore:10});
+  assert.equal(regraded.steps[13].ext_data.knowledgeQuiz.selected,'A');
+  assert.equal(regraded.steps[13].score,12);
+  const preview=cityAssessment.preview(missed.draft);
+  assert.deepEqual(preview.rows.map(row=>row.points),regraded.steps.map(step=>step.score));
+  missed.draft.writtenReport.reflection=[{text:'  \n '}];
+  assert.throws(()=>buildResult(missed,'test1','10000'),/实验心得/);
   assert.equal(payload.steps.length, steps.length);
+  assert.equal(payload.steps[0].ext_data.purposeQuiz.theory,2);
+  assert.equal(payload.steps[2].ext_data.referenceQuiz.theory,2);
+  const partial=structuredClone(attempt);
+  partial.records[0].purposeAnswer=['traffic'];
+  partial.records[2].referenceAnswers={plane:'wgs84',height:'national85'};
+  const marked=buildResult(partial,'test1','10000');
+  assert.equal(marked.score,98);
+  assert.equal(marked.steps[0].score,5);
+  assert.equal(marked.steps[2].score,3);
+  assert.deepEqual(marked.steps[2].ext_data.referenceQuiz.items.map(q=>q.score),[0,1]);
+  delete partial.records[0].purposeAnswer;
+  delete partial.records[2].referenceAnswers;
+  assert.equal(buildResult(partial,'test1','10000').score,100);
   assert.equal(payload.steps[12].ext_data.streamTime,'14:58:37');
   assert.equal(payload.steps[15].ext_data.datasets.C.windows[2].time,'15:00:37');
   assert.deepEqual(attempt.draft.streamPose,draft.streamPose);
@@ -181,7 +247,8 @@ test('builds a full result with task evidence, actual operations and exactly 100
   assert.equal(payload.steps.reduce((sum, step) => sum + step.score, 0), 100);
   assert.equal(payload.steps.reduce((sum, step) => sum + step.maxScore, 0), 100);
   for (const step of payload.steps) {
-    assert.ok(step.startTime <= step.endTime && step.timeUsed >= 1 && step.expectTime >= 1);
+    assert.ok(step.startTime < step.endTime && step.timeUsed === 10 && step.expectTime >= 1);
+    assert.equal(step.endTime-step.startTime,step.timeUsed*1000);
     assert.deepEqual(step.ext_data.tasks, draft.tasks[step.seq]);
     assert.equal(step.ext_data.window, times[step.seq % times.length]);
   }
@@ -193,7 +260,7 @@ test('partial tasks survive a save and incomplete work cannot create a scored re
   const { steps } = globalThis.cityExperiment;
   const { requirements } = globalThis.cityFieldwork;
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = {...structuredClone(attempt.draft),knowledge:{...correctKnowledge}};
   draft.purposes = ['traffic'];
   const target = steps.find(step => requirements[step.number]?.length >= 2);
   assert.ok(target);
@@ -217,7 +284,7 @@ test('partial tasks survive a save and incomplete work cannot create a scored re
 test('changing an earlier answer discards later tasks, choices, records and active steps', () => {
   const { steps, modules } = globalThis.cityExperiment;
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = {...structuredClone(attempt.draft),knowledge:{...correctKnowledge}};
   draft.purposes = ['traffic'];
   const editable = steps.find(step => step.options.length > 1);
   for (const step of steps.slice(0, editable.number + 1)) {
@@ -245,7 +312,7 @@ test('changing an earlier answer discards later tasks, choices, records and acti
 test('saves photo selections separately and invalidates later work after a same-purpose boundary change', () => {
   const { presets } = globalThis.citySurveyMap;
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = {...structuredClone(attempt.draft),knowledge:{...correctKnowledge}};
   draft.purposes = ['traffic'];
   draft.pendingBounds = { ...presets.river };
   draft.tasks[1] = ['bounds'];
@@ -301,7 +368,7 @@ test('step one requires at least one valid purpose before applying', () => {
 
 test('step two saves partial imports and requires all three before applying', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = {...structuredClone(attempt.draft),knowledge:{...correctKnowledge}};
   draft.answers = ['block'];
   draft.bounds = { ...globalThis.citySurveyMap.presets.block };
   draft.purposes = ['traffic'];
@@ -315,6 +382,33 @@ test('step two saves partial imports and requires all three before applying', ()
   draft.tasks[2] = ['cad', 'traffic', 'dem'];
   saveProgress(attempt, { draft, action: { step: 2 } });
   assert.deepEqual(attempt.records[1].tasks, ['cad', 'traffic', 'dem']);
+});
+
+test('knowledge answers are explicit, locked to first submission and cleared by a targeted reset',()=>{
+  const attempt=createAttempt();
+  const draft=draftWithQuiz(attempt);
+  draft.answers=['block'];
+  draft.bounds=citySurveyMap.presets.block;
+  draft.tasks[1]=['bounds'];
+  saveProgress(attempt,{draft,action:{step:1}});
+  assert.deepEqual(attempt.draft.knowledge,{});
+  draft.tasks[2]=['cad','traffic','dem'];
+  draft.knowledge[2]='invalid';
+  const commit=()=>saveProgress(attempt,{draft:{...draft,answers:['block','base']},action:{step:2}});
+  assert.throws(commit,/知识题/);
+  draft.knowledge[2]='A';
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.knowledge,{2:'A'});
+  draft.knowledge[2]=correctKnowledge[2];
+  saveProgress(attempt,{draft});
+  commit();
+  assert.equal(attempt.records[1].knowledgeAnswer,'A');
+  assert.equal(cityAssessment.mark(2,attempt.records[1].knowledgeAnswer).theory,0);
+  saveProgress(attempt,{resetStep:2});
+  assert.deepEqual(attempt.draft.knowledge,{});
+  assert.deepEqual(attempt.records[0].purposeAnswer,draft.purposeAnswer);
+  commit();
+  assert.equal(attempt.records[1].knowledgeAnswer,correctKnowledge[2]);
 });
 
 test('field elevations follow the same roof, bridge and ground surfaces used by the model', () => {
@@ -379,7 +473,7 @@ test('street-block DEM follows ground surfaces and keeps bridge decks out of riv
 
 test('step three cannot complete until all three lake selections and verification are recorded', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   draft.bounds = { ...globalThis.citySurveyMap.presets.block };
   draft.purposes = ['traffic'];
   for (const answer of ['block', 'base']) {
@@ -400,7 +494,7 @@ test('step three cannot complete until all three lake selections and verificatio
 
 test('field survey requires and persists three control points and three check points', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   draft.bounds = { ...globalThis.citySurveyMap.presets.block };
   draft.purposes = ['traffic'];
   for (const answer of ['block', 'base', 'transform']) {
@@ -424,7 +518,7 @@ test('flight defaults use the marked values and draft changes preserve the recor
   const {normalizeFlightSettings, steps} = globalThis.cityExperiment;
   assert.deepEqual(normalizeFlightSettings(), {height:100, forward:80, side:60});
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   draft.purposes = ['traffic'];
   draft.bounds = globalThis.citySurveyMap.presets.block;
   draft.surveyPoints = fieldPoints;
@@ -470,7 +564,7 @@ test('forward overlap controls the spacing of adjacent image footprints', () => 
 test('coverage review cannot be applied until the three supplemental images are verified', () => {
   const {steps} = globalThis.cityExperiment;
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   draft.purposes = ['traffic'];
   draft.bounds = globalThis.citySurveyMap.presets.block;
   draft.surveyPoints = fieldPoints;
@@ -500,7 +594,7 @@ test('flight image crop keeps the complete selected survey extent in image coord
 test('coverage review only requires cases inside the saved manual survey boundary', () => {
   const {steps} = globalThis.cityExperiment;
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   draft.purposes = ['traffic'];
   draft.bounds = { ...globalThis.citySurveyMap.required };
   draft.surveyPoints = [
@@ -520,7 +614,7 @@ test('coverage review only requires cases inside the saved manual survey boundar
 
 test('photo alignment requires three registered control points after the photo matching stage', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   const {steps, controlsCanLocate} = globalThis.cityExperiment;
   const {presets} = globalThis.citySurveyMap;
   const {requirements} = globalThis.cityFieldwork;
@@ -546,7 +640,7 @@ test('photo alignment requires three registered control points after the photo m
 
 test('model generation saves finished textures before requiring AI refinement', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   const {steps} = globalThis.cityExperiment;
   const {requirements} = globalThis.cityFieldwork;
   draft.bounds = globalThis.citySurveyMap.presets.block;
@@ -569,7 +663,7 @@ test('model generation saves finished textures before requiring AI refinement', 
 
 test('quality review uses the measured checkpoints and requires the completed report', () => {
   const attempt = createAttempt();
-  const draft = structuredClone(attempt.draft);
+  const draft = draftWithQuiz(attempt);
   const {steps,qualityChecks,surveyRows} = globalThis.cityExperiment;
   const {requirements} = globalThis.cityFieldwork;
   draft.bounds = globalThis.citySurveyMap.presets.block;
@@ -680,4 +774,97 @@ test('removing assembly migrates legacy progress and pending operations exactly 
   assert.deepEqual(attempt.draft.answers,answers);
   assert.deepEqual(attempt.records[10],{source:12});
   assert.equal(attempt.records.length,20);
+});
+test('partial RTK occupations survive saves, cannot finish early and clear on reset', () => {
+  const attempt=createAttempt(),draft=draftWithQuiz(attempt);
+  draft.bounds={...citySurveyMap.presets.block};
+  draft.purposes=['water'];
+  for(const answer of ['block','base','transform']){
+    const step=draft.answers.push(answer);
+    draft.tasks[step]=cityFieldwork.requirements[step].map(([id])=>id);
+    saveProgress(attempt,{draft,action:{step}});
+  }
+  draft.surveyPoints=fieldPoints.map((p,i)=>({...p,rtk:i===0}));
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.surveyPoints,draft.surveyPoints);
+  draft.answers.push('field');
+  draft.tasks[4]=['control'];
+  assert.throws(()=>saveProgress(attempt,{draft,action:{step:4}}),/RTK/);
+  for(const point of draft.surveyPoints) point.rtk=true;
+  saveProgress(attempt,{draft,action:{step:4}});
+  assert.equal(attempt.draft.answers.length,4);
+  assert.deepEqual(attempt.draft.surveyPoints,draft.surveyPoints);
+  saveProgress(attempt,{resetStep:4});
+  assert.equal(attempt.draft.answers.length,3);
+  assert.deepEqual(attempt.draft.surveyPoints,[]);
+});
+test('purpose and datum scores use the first submitted answers and reset only from the requested step', () => {
+  const attempt=createAttempt();
+  const draft={...structuredClone(attempt.draft),knowledge:{...correctKnowledge}};
+  draft.purposeAnswer=['water','certainty'];
+  draft.referenceAnswers=correctFrames;
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.purposes,['water']);
+  assert.equal(attempt.draft.referenceAnswers,undefined);
+  draft.bounds={...citySurveyMap.presets.block};
+  draft.purposeAnswer=['traffic','water','facilities'];
+  for(const answer of ['block','base']){
+    const step=draft.answers.push(answer);
+    draft.tasks[step]=cityFieldwork.requirements[step].map(([id])=>id);
+    saveProgress(attempt,{draft,action:{step}});
+  }
+  assert.deepEqual(attempt.records[0].purposeAnswer,['water','certainty']);
+  assert.equal(cityExperiment.purposeQuiz.grade(attempt.records[0].purposeAnswer,true).score,4);
+  assert.equal(attempt.draft.referenceAnswers,undefined);
+  draft.referenceAnswers={plane:'wgs84',height:'unknown'};
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.referenceAnswers,{plane:'wgs84'});
+  draft.answers.push('transform');
+  draft.tasks[3]=cityFieldwork.requirements[3].map(([id])=>id);
+  assert.throws(()=>saveProgress(attempt,{draft,action:{step:3}}),/两道题/);
+  draft.referenceAnswers={...correctFrames};
+  saveProgress(attempt,{draft,action:{step:3}});
+  assert.deepEqual(attempt.records[2].referenceAnswers,{plane:'wgs84',height:'national85'});
+  saveProgress(attempt,{resetStep:3});
+  assert.equal(attempt.draft.referenceAnswers,undefined);
+  assert.deepEqual(attempt.draft.purposeAnswer,['water','certainty']);
+  saveProgress(attempt,{resetStep:1});
+  assert.equal(attempt.draft.purposeAnswer,undefined);
+  assert.deepEqual(attempt.draft.purposes,[]);
+});
+test('one RTK observation supplies the same pole-tip coordinates to field, desk, saved draft and downstream checks',()=>{
+  const {simulateBaseline,reduceBaseline,surveyRows,completeSurvey,alignmentControls,qualityChecks}=cityExperiment;
+  const bounds={...citySurveyMap.presets.block};
+  const attempt=createAttempt(), draft=draftWithQuiz(attempt);
+  draft.bounds=bounds;
+  draft.purposes=['water'];
+  const pins=fieldPoints.map(p=>({...p,rtk:false}));
+  pins.unshift(pins.splice(3,1)[0]); // A student can plant a blue pin first.
+  const fix=simulateBaseline(pins[0],2);
+  const ground=reduceBaseline(fix);
+  assert.equal(ground.X,pins[0].x);
+  assert.equal(ground.Y,-pins[0].z);
+  assert.equal(ground.H,Number(surveyRows(pins)[0].H.toFixed(2)));
+  assert.equal(reduceBaseline({...fix,poleHeight:1}).H,Number((ground.H+1).toFixed(2)));
+  assert.equal(completeSurvey(pins),pins);
+  const measured=completeSurvey(pins,0,fix);
+  assert.equal(measured[0].observation,fix);
+  assert.ok(pins.every(p=>!p.rtk));
+  for(const answer of ['block','base','transform','field']){
+    const step=draft.answers.push(answer);
+    if(step===4)draft.surveyPoints=measured;
+    draft.tasks[step]=cityFieldwork.requirements[step].map(([id])=>id);
+    saveProgress(attempt,{draft,action:{step}});
+  }
+  const kept=attempt.draft.surveyPoints;
+  assert.deepEqual(kept,measured);
+  const rows=surveyRows(kept);
+  assert.deepEqual(rows.map(r=>r.measuredBy),['student',...Array(5).fill('team')]);
+  assert.equal(rows[0].name,'检查点1');
+  for(const axis of ['X','Y','H'])assert.equal(rows[0][axis],ground[axis]);
+  assert.deepEqual(qualityChecks(draft.answers,kept,bounds)[0].field,rows[0]);
+  assert.deepEqual(alignmentControls(kept,bounds,'field'),rows.filter(r=>r.kind==='control'));
+  const previous=completeSurvey(pins.map((p,i)=>i===2?{...p,rtk:true}:p));
+  assert.equal(previous[2].measuredBy,undefined);
+  assert.equal(previous.filter(p=>p.measuredBy==='team').length,5);
 });

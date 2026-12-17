@@ -66,37 +66,55 @@ globalThis.surveyWork = (() => {
     ui.hint('在主画面的航拍底图上圈定范围，再应用测区。后续的道路、建筑、河道和设备均按所选边界显示。');
   }
 
-  async function inspectFlightImage(bounds, url) {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'device-dialog source-dialog flight-image-dialog';
-    dialog.setAttribute('aria-label','检查采集图像');
-    const close = action(dialog,'关闭 ×',() => dialog.close());
-    close.className = 'dialog-close';
-    const feedback = element('p',dialog,'正在加载测区航拍图…');
+  // Keep one cropped canvas for both the controller and its enlarged view.
+  function showFlightImage(ui,bounds,summary) {
+    const preview=element('figure',ui.map,undefined,'flight-preview');
+    const city=ui.map.querySelector('.interactive-city');
+    if(city)city.hidden=true;
+    const feedback=element('p',preview,'正在加载测区航拍图…');
     feedback.setAttribute('role','status');
-    document.body.append(dialog);
-    dialog.addEventListener('close',() => dialog.remove(),{once:true});
-    dialog.showModal();
-
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      if (!dialog.open) return;
-      const {x,y,width,height} = citySurveyMap.imageCrop(bounds,image.naturalWidth,image.naturalHeight);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(width);
-      canvas.height = Math.round(height);
+    const inspect=action(ui.status,'检查图像',()=>{
+      const dialog=document.createElement('dialog');
+      dialog.className='device-dialog source-dialog flight-image-dialog';
+      dialog.setAttribute('aria-label','检查采集图像');
+      action(dialog,'关闭 ×',()=>dialog.close()).className='dialog-close';
+      document.body.append(dialog);
+      dialog.append(preview);
+      dialog.addEventListener('close',()=>{
+        if(ui.map.isConnected)ui.map.append(preview);
+        dialog.remove();
+      },{once:true});
+      dialog.showModal();
+    });
+    inspect.className='flight-inspect';
+    inspect.setAttribute('aria-haspopup','dialog');
+    inspect.disabled=true;
+    const image=new Image();
+    image.onload=()=>{
+      if(!preview.isConnected)return;
+      const {x,y,width,height}=citySurveyMap.imageCrop(bounds,image.naturalWidth,image.naturalHeight);
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.round(width);
+      canvas.height=Math.round(height);
       canvas.setAttribute('role','img');
       canvas.setAttribute('aria-label','第 1 步所选测区的连续航拍影像');
       canvas.getContext('2d').drawImage(image,x,y,width,height,0,0,canvas.width,canvas.height);
-      feedback.hidden = true;
-      dialog.append(canvas);
-      const size = [bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ].map(value=>Number(value.toFixed(1)));
-      element('p',dialog,'第 1 步已选测区 · '+size.join(' × ')+' m','flight-image-size');
-    } catch {
-      feedback.textContent = '暂时无法加载测区航拍图。请关闭后重试。';
-    }
+      preview.replaceChildren(canvas);
+      const size=[bounds.maxX-bounds.minX,bounds.maxZ-bounds.minZ].map(value=>Number(value.toFixed(1)));
+      element('figcaption',preview,'测区航拍影像 · '+size.join(' × ')+' m','flight-image-size');
+      inspect.disabled=false;
+    };
+    image.onerror=()=>{
+      if(!preview.isConnected)return;
+      feedback.textContent='暂时无法加载航拍图。';
+      action(feedback,'重新加载',()=>{feedback.textContent='正在加载测区航拍图…';image.src=ui.photoUrl(0);});
+    };
+    image.src=ui.photoUrl(0);
+    return ()=>{
+      preview.remove();
+      if(city)city.hidden=false;
+      summary.textContent='蓝框表示照片图幅，颜色越深，影像重叠越多。';
+    };
   }
 
   function flight(ui) {
@@ -132,21 +150,23 @@ globalThis.surveyWork = (() => {
       ui.paintFlight(plan.footprints);
       return plan;
     }
+    let leavePreview;
     for (const [,input] of inputs) {
       input.addEventListener('input',() => {
+        leavePreview?.();
+        leavePreview=null;
         ui.updateFlightSettings(readSettings());
         draw();
         if (ui.chosen) ui.say('参数已调整，请按新参数飞行采集。');
       });
       input.addEventListener('change',ui.saveFlightSettings);
     }
-    ui.hint('图中蓝色框表示照片图幅，颜色较深的区域表示多张照片重叠。');
-    const {passes,footprints} = draw();
-    if (ui.completed.has('capture')) {
+    const captured=ui.completed.has('capture');
+    const summary=ui.hint(captured?'查看航拍成果，点平板右上角的 × 进入下一步。':'蓝框表示照片图幅，颜色越深，影像重叠越多。');
+    const {passes,footprints}=draw();
+    if(captured) {
       ui.say('已采集 '+passes.length+' 条航带、'+footprints.length+' 幅模拟影像。 ');
-      const inspect = action(ui.status,'检查图像',() => inspectFlightImage(bounds,ui.photoUrl(0)));
-      inspect.className = 'flight-inspect';
-      inspect.setAttribute('aria-haspopup','dialog');
+      leavePreview=showFlightImage(ui,bounds,summary);
     }
   }
 

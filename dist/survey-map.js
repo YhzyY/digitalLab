@@ -1,6 +1,6 @@
 'use strict';
 
-globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chosen, bounds, appliedBounds, appliedChoice, purposes = [], locked = false, onSelect, onInvalid, onEditing, onPurposesChange }) {
+globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chosen, bounds, appliedBounds, appliedChoice, locked = false, onSelect, onInvalid, onEditing }) {
   const { extent, presets, required, valid } = globalThis.citySurveyMap;
   const width = extent.maxX - extent.minX;
   const height = extent.maxZ - extent.minZ;
@@ -27,18 +27,7 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
       </div>
       <p class="survey-photo__help" id="scope-help"></p>
       <output aria-live="polite"></output>
-    </div>
-    <fieldset class="survey-purposes"${locked ? ' disabled' : ''}>
-      <legend>系统用途（至少选一项，可多选）</legend>
-      ${globalThis.cityExperiment.purposes.map(([id, label]) => `<label>
-        <input type="checkbox" name="purpose" value="${id}"${purposes.includes(id) ? ' checked' : ''}>
-        <span>${label}</span>
-      </label>`).join('')}
-    </fieldset>`;
-  const purposeGroup = controls.querySelector('.survey-purposes');
-  purposeGroup.addEventListener('change', () => {
-    if (!locked) onPurposesChange?.([...purposeGroup.querySelectorAll('input:checked')].map(input => input.value));
-  });
+    </div>`;
   const surface = container.querySelector('.survey-photo__surface');
   drawSurveyPlan(surface.querySelector('.survey-plan'));
   const box = surface.querySelector('.survey-photo__box');
@@ -47,7 +36,7 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
   const help = controls.querySelector('.survey-photo__help');
   surface.style.setProperty('--sheet-ratio', width / height);
   surface.style.aspectRatio = 'var(--sheet-ratio)';
-  help.textContent = locked ? '查看已保存的测区。' : '在规划图上长按鼠标左键圈选研究范围，拖边角调整，拖框内移动。确定范围后，点击“应用并更新场景”。';
+  help.textContent = locked ? '查看已保存的测区。' : '在规划图上拖动圈选，完整覆盖红框内的核心监测区。圈定后回答系统用途题，再点击“应用并更新场景”。';
   actions.hidden = locked;
   surface.tabIndex = locked ? -1 : 0;
   surface.setAttribute('role', 'group');
@@ -59,9 +48,12 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
     node.style.width = ((rect.maxX - rect.minX) / width * 100) + '%';
     node.style.height = ((rect.maxZ - rect.minZ) / height * 100) + '%';
   }
-  position(surface.querySelector('.survey-photo__required'), required);
+  const core = surface.querySelector('.survey-photo__required');
+  position(core, required);
   function paint() {
     status.classList.remove('is-error');
+    status.classList.toggle('needs-scope', !selection);
+    core.classList.toggle('is-guiding', !locked && !valid(selection));
     box.hidden = !selection;
     const presetSelected = !drawing && selection && Object.hasOwn(presets, choice) &&
       Object.keys(extent).every(key => selection[key] === presets[choice][key]);
@@ -100,6 +92,7 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
   drawButton.onclick = () => {
     drawing = true;
     choice = 'manual';
+    selection = null;
     onEditing?.();
     paint();
     status.textContent = '从规划图的一角拖到对角，圈选新的建模范围。';

@@ -31,11 +31,12 @@ function binding(db) {
 }
 
 test('production entry, private progress, resume, refresh, submit reconciliation, report and restart', async t => {
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   db.exec(readFileSync(new URL('../cloudflare/schema.sql', import.meta.url), 'utf8'));
   const env = { DB:binding(db), ILAB_SECRET:secret, ASSETS:{fetch:() => new Response('static')} };
-  let submitted, uploads = 0, attached = false, refreshes = 0;
+  let submitted, uploads = 0, attached = false, refreshes = 0, attachments = 0;
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     // Workers using the project's compatibility date reject 'error' before issuing a request.
     if (opts.redirect === 'error') throw new TypeError('Invalid redirect value');
@@ -61,6 +62,7 @@ test('production entry, private progress, resume, refresh, submit reconciliation
     assert.equal(params.get('access_token'), 'new+/=');
     if (path === 'data_upload') {
       assert.equal(opts.method, 'POST');
+      assert.equal(opts.headers['Content-Type'],'application/json');
       submitted = JSON.parse(opts.body);
       uploads++;
       // Platform stored the result, but the transport lost the acknowledgement.
@@ -71,8 +73,11 @@ test('production entry, private progress, resume, refresh, submit reconciliation
       return Response.json({data:submitted ? [{...submitted, id:'result-id', attachment:attached?'pdf':''}] : []});
     }
     assert.equal(path,'attachment_upload');
+    assert.equal(params.get('originId'),submitted.originId);
+    assert.equal(params.get('appid'),submitted.appid);
     assert.equal(params.get('filename'),'实验.pdf');
     assert.equal(new TextDecoder().decode(opts.body),'%PDF-fixture');
+    if(++attachments===1)return Response.json({code:10});
     attached = true;
     return Response.json({code:0,id:'pdf-id'});
   });
@@ -110,10 +115,12 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   const post = (op, body, cookie=alice, extra='') => get('/api/ilab/'+op+'?originId='+originId+extra,null,{
     method:'POST', headers:{Cookie:cookie,Origin:site}, body});
   const draft = first.attempt.draft;
-  draft.purposes = ['traffic'];
+  draft.purposes = [...cityExperiment.purposeQuiz.correct];
+  draft.purposeAnswer = [...draft.purposes];
   draft.answers = ['block'];
   draft.bounds = citySurveyMap.presets.block;
   draft.tasks[1]=['bounds'];
+  t.mock.timers.tick(4300);
   const data = JSON.stringify({operationId:randomUUID(),revision:0,draft,action:{step:1}});
   assert.equal((await post('progress',data)).status,200);
   assert.equal((await post('progress',data)).status,200);
@@ -128,31 +135,69 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   assert.notEqual((await session(bob)).attempt.originId,originId);
   assert.equal((await post('progress',data,bob)).status,409);
   assert.equal((await post('submit')).status,400);
-  // Seed completed steps to exercise the real scorer and the upstream submit/report contracts.
-  // Step-by-step evidence validation is covered by ilab.test.cjs.
-  const stored = JSON.parse(db.prepare('SELECT attempt FROM ilab_students WHERE username=?').get('alice').attempt);
-  const now = Date.now();
-  for (const step of cityExperiment.steps) {
-    stored.draft.answers[step.number-1] = step.options[0][0];
-    stored.records[step.number-1] = {startTime:now-20000,endTime:now,minute:0,tasks:[],timeUsed:1,repeatCount:1};
+  // Work through the normal progress API. Only the data-cleaning question is wrong.
+  let stored=returning.attempt;
+  for (const {number:n,options} of cityExperiment.steps.slice(1,19)) {
+    t.mock.timers.tick(6500);
+    const work=stored.draft;
+    const question=cityAssessment.bank[n];
+    if(question)work.knowledge[n]=n===14?'A':question.correct;
+    if(n===3)work.referenceAnswers={plane:'cgcs2000',height:'national85'};
+    if(n===4)work.surveyPoints=[['control',-112,-70],['control',70,-48],['control',45,85],
+      ['check',70,35],['check',-115,29],['check',-112,-60]].map(([kind,x,z])=>({kind,x,z}));
+    work.answers.push(options[0][0]);
+    work.tasks[n]=cityFieldwork.requirements[n].map(([id])=>id);
+    const reply=await post('progress',JSON.stringify({operationId:randomUUID(),revision:stored.revision,draft:work,action:{step:n}}));
+    const saved=await reply.json();
+    assert.equal(reply.status,200,'step '+n+' '+saved.error);
+    stored=saved.attempt;
   }
-  db.prepare('UPDATE ilab_students SET attempt=? WHERE username=?').run(JSON.stringify(stored),'alice');
   const screenshot='data:image/jpeg;base64,'+readFileSync(new URL('../assets/inspection/river-bank.jpg',import.meta.url)).toString('base64');
   const writtenReport={principle:[{text:'空间定位'}],procedure:[{text:'读取水尺'},{image:screenshot},{text:'核对岸面刻度'}],reflection:[{text:'检查采样时间'}]};
   const savedReport=JSON.stringify({operationId:randomUUID(),revision:stored.revision,draft:{...stored.draft,writtenReport}});
   assert.ok(savedReport.length>64*1024);
   assert.equal((await post('progress',savedReport)).status,200);
   assert.deepEqual((await session(alice)).attempt.draft.writtenReport,writtenReport);
-  assert.equal((await post('submit')).status,502);
-  assert.equal((await post('submit')).status,200);
+  const final=(await session(alice)).attempt;
+  assert.equal(final.draft.answers.length,19);
+  assert.equal((await post('submit')).status,400);
+  final.draft.answers.push(cityExperiment.steps[19].options[0][0]);
+  final.draft.tasks[20]=['written'];
+  t.mock.timers.tick(60000);
+  const committed=await post('progress',JSON.stringify({operationId:randomUUID(),revision:final.revision,
+    draft:final.draft,action:{step:20}}));
+  assert.equal(committed.status,200);
+  assert.equal((await post('submit',null,alice,'&revision='+final.revision)).status,409);
+  assert.equal(uploads,0);
+  const revision='&revision='+(final.revision+1);
+  const uncertain=await post('submit',null,alice,revision);
+  assert.equal(uncertain.status,502);
+  assert.equal((await uncertain.json()).attempt.submission.status,'sending');
+  const accepted=await post('submit',null,alice,revision);
+  assert.equal(accepted.status,200);
+  assert.equal((await accepted.json()).attempt.submission.score,97);
   assert.equal(uploads,1);
   assert.equal(refreshes,1);
   assert.equal(submitted.appid,'110582');
   assert.equal(submitted.username,'alice');
   assert.equal(submitted.steps.length,20);
+  assert.equal(submitted.status,1);
+  assert.equal(submitted.score,97);
+  assert.equal(submitted.steps[13].score,12);
+  assert.deepEqual(submitted.ext_data,{knowledgeScore:27,practiceScore:60,reportScore:10});
+  assert.equal(JSON.stringify(submitted).includes('data:image/jpeg'),false);
+  assert.ok(submitted.steps.every((s,i)=>s.seq===i+1 && s.remarks && s.evaluation.length<=200 &&
+    s.endTime-s.startTime===s.timeUsed*1000 &&
+    s.scoringModel.length<=200 && s.startTime>=submitted.startTime && s.endTime<=submitted.endTime));
   assert.equal(submitted.originId,originId);
   assert.equal((await session(alice)).attempt.submission.receipt,'result-id');
-  assert.equal((await post('report','%PDF-fixture',alice,'&filename='+encodeURIComponent('实验.pdf'))).status,200);
+  const attach=()=>post('report','%PDF-fixture',alice,'&filename='+encodeURIComponent('实验.pdf'));
+  assert.equal((await attach()).status,502);
+  assert.equal((await session(alice)).attempt.report,null);
+  assert.equal((await attach()).status,200);
+  assert.equal((await attach()).status,200);
+  assert.equal(attachments,2);
+  assert.equal(uploads,1);
   const checked = await (await get('/api/ilab/result?originId='+originId,alice)).json();
   assert.equal(checked.attachment,true);
   assert.equal(checked.found,true);
