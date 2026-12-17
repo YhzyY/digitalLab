@@ -88,27 +88,58 @@ function flush() {
   return syncing;
 }
 
-async function ilabAction(operation, file) {
+async function ilabAction(operation, file, handIn=false) {
+  const originId=remote.originId;
+  let finished=0;
   try {
     if (!await flush()) throw new Error(syncError || '请先保存进度。');
-    const parameters = new URLSearchParams({ originId: remote.originId });
-    if (file) parameters.set('filename', file.name);
-    const query = parameters.toString();
+    if(remote.originId!==originId)return;
+    const query = new URLSearchParams({originId});
+    async function post(path,body) {
+      const params=new URLSearchParams(query);
+      if(path==='submit')params.set('revision',remote.revision);
+      if(body) {
+        if(body.size>5*1024*1024)throw new Error('报告超过 5 MiB，请压缩 PDF 后补传。');
+        params.set('filename',body.name);
+      }
+      const {attempt}=await ilabRequest(path+'?'+params,{method:'POST',body});
+      if(attempt?.originId!==originId || remote.originId!==originId)throw new Error('实验记录已变更，请刷新。');
+      remote=attempt;
+    }
     if (operation === 'result') {
       const reply = await ilabRequest(operation + '?' + query);
-      ilabMessage = reply.found ? '实验空间已查到记录，成绩 ' + reply.score + ' 分，步骤 ' + reply.steps + ' 条。'
+      ilabMessage = reply.found ? '实验空间'+(reply.status===1?'已完成':'未完成')+'，成绩 ' + reply.score + ' 分，步骤 ' + reply.steps + ' 条。'+(reply.attachment?'报告已接收。':'')
         : '实验空间暂未查到本次实验结果。';
     } else {
-      const { attempt } = await ilabRequest(operation + '?' + query, {
-        method: 'POST', body: file,
-      });
-      remote = attempt;
-      ilabMessage = operation === 'submit' ? '实验成绩已回传。' : 'PDF 实验报告已上传。';
+      if(operation==='submit')await post('submit');
+      if (remote.submission?.status!=='complete')throw new Error('未确认成绩回执，请重试回传。');
+      // Attach exactly the report whose grade was accepted. A failed attachment
+      // can be retried independently without posting the completed result again.
+      const draft=remote.draft;
+      if(!remote.report && (file || draft.writtenReport)){
+        const pdf=file || await writtenReportFile(draft.writtenReport,draft.report,cityScenarios.forAttempt(draft));
+        await post('report',pdf);
+      }
+      ilabMessage='实验空间已接收成绩 '+remote.submission.score+' 分。'+(remote.report?'报告已上传。':'');
+      if(handIn)finished=steps.length;
     }
   } catch (error) {
-    ilabMessage = error.message;
+    // A broken browser connection can hide a successful server acknowledgement.
+    // Check our own frozen record before offering a new submission.
+    if(operation!=='result' && remote.originId===originId && !remote.report && !pending.length){
+      try {
+        const {attempt}=await ilabRequest('session');
+        if(attempt?.originId===originId && attempt.submission)remote=attempt;
+      } catch { /* Keep the original error and allow a later retry. */ }
+    }
+    if(operation!=='result' && remote.submission?.status==='complete' && remote.report){
+      ilabMessage='实验空间已接收成绩 '+remote.submission.score+' 分。报告已上传。';
+      if(handIn)finished=steps.length;
+    } else {
+      ilabMessage = (operation!=='result' && remote.submission?.status==='complete'?'成绩已回传，报告未上传。':'')+error.message;
+    }
   }
-  render();
+  if(remote.originId===originId && root.dataset.step===String(steps.length))render('',{finished});
 }
 
 function restore(earlierKey) {
@@ -135,6 +166,9 @@ function restore(earlierKey) {
       trafficDraft:cityScenarios.forStartTime(data.streamTime).trafficDraft(data.trafficDraft), writtenReport:data.writtenReport, report:data.report || null, retest:data.retest || null, answers,
       purposes: cityExperiment.purposes.filter(([id]) => Array.isArray(data.purposes) && data.purposes.includes(id)).map(([id]) => id),
       tasks: data.tasks || {}, bounds: data.bounds || null, pendingBounds: data.pendingBounds || null,
+      purposeAnswer:cityExperiment.purposeQuiz.read(data.purposeAnswer),
+      referenceAnswers:cityExperiment.referenceQuiz.read(data.referenceAnswers),
+      knowledge:cityAssessment.read(data.knowledge,answers.length+1),
       choices: data.choices && typeof data.choices === 'object' ? data.choices : {},
       active: data.active && typeof data.active === 'object' ? data.active : {},
       surveyPoints: cityExperiment.surveyPointsInBounds(data.surveyPoints, data.bounds),
@@ -147,7 +181,10 @@ function restore(earlierKey) {
 function save(action, resetStep) {
   if (remote) {
     if (remote.submission) return;
-    pending.push({ operationId: crypto.randomUUID(), draft: JSON.parse(JSON.stringify(session)), action, resetStep });
+    // Stamp completion before queuing. Reconnecting later must not turn the
+    // entire offline interval into time spent on the first unsent operation.
+    pending.push({operationId:crypto.randomUUID(),draft:JSON.parse(JSON.stringify(session)),
+      action:action && {...action,endedAt:Date.now()},resetStep});
     savePending();
     void flush();
     return;
@@ -165,34 +202,49 @@ function setActive(module, number) {
   render();
 }
 function countComplete(module) {
-  return Math.max(0, Math.min(module.end, session.answers.length) - module.start + 1);
+  return Math.max(0, Math.min(module.end, stationBoard.progressOf(session)) - module.start + 1);
 }
 function moduleLink(module) { return '#' + module.id; }
 
-function revealCurrentStep() {
-  const nav = root.querySelector('.step-nav');
-  if (!nav || nav.scrollWidth <= nav.clientWidth) return;
-  const track = nav.getBoundingClientRect();
-  const step = nav.querySelector('[aria-current="step"]').getBoundingClientRect();
-  if (step.left < track.left) nav.scrollLeft += step.left - track.left - 9;
-  else if (step.right > track.right) nav.scrollLeft += step.right - track.right + 9;
+function visitTask(number) {
+  const item = modules.find(m => number >= m.start && number <= m.end);
+  if (!item || number > stationBoard.progressOf(session) + 1) return;
+  if (location.hash === moduleLink(item)) return setActive(item, number);
+  session.active[item.id] = number;
+  save();
+  location.hash = moduleLink(item);
 }
 
-function renderHome() {
+function bindStepReset(number, blocked=false) {
+  const button=root.querySelector('[data-use=reset]');
+  button.disabled=blocked || Boolean(remote?.submission);
+  const step=steps[number-1];
+  button.title='重置当前步骤 · 第 '+number+' 步 '+step.title;
+  const reset=()=>{
+    if (button.disabled || remote?.submission) return;
+    const question = `是否重置第 ${number} 步“${step.title}”？\n\n重置后，本步骤及后续步骤的实验记录和数据将清空，前序步骤的记录会保留。`;
+    if (!confirm(question)) return;
+    session=cityExperiment.resetStepProgress(session,number);
+    stationStory.clear(storageKey);
+    if (number<=8) city?.clearAlignment({discard:true});
+    stepClock={step:number,startedAt:Date.now()};
+    city?.setFlightFootprints([]);
+    save(undefined,number);
+    root.dataset.view='room';
+    root.dataset.step='0';
+    render('本步骤及后续实验记录已重置。');
+    if (!root.querySelector('dialog[open], .station-talk')) root.querySelector('[data-use=reset]')?.focus();
+  };
+  button.addEventListener('click',reset);
+  root.querySelector('#reset-step')?.addEventListener('click',reset);
+}
+
+function renderHome(lastStep) {
   stepClock = undefined;
-  root.innerHTML = `<header class="header"><div class="container topbar"><a href="#home" class="brand"><span>LAB</span>数字孪生城市实验室</a><a href="#modules">实验模块 ↓</a></div></header>
-  <main class="container home">
-    <section class="hero"><div class="hero-copy"><h1>数字孪生城市<br>虚拟仿真实验</h1>
-    <p>构建城市数字孪生模型，实现多源数据融合，并完成火情应急响应、交通拥堵监控与河岸水位异常预警等典型场景应用。</p><a class="button light" href="#modules">查看实验模块 ↓</a></div>
-    <figure class="hero-preview"><img src="assets/city.webp" width="1360" height="870" alt="带建筑纹理、绿化和道路标线的教学街区俯视图"><figcaption>搭建完成后的样例街区</figcaption></figure></section>
-    <section id="modules" class="modules"><div class="section-title"><h2>实验模块</h2><div class="module-actions"><p>共 ${steps.length} 步 · ${remote ? '已接入实验空间，可按学生账号恢复进度' : '本校实验 · 同一浏览器自动恢复进度'}</p>
-    ${session.answers.length ? '<button type="button" id="restart">从空场景重做</button>' : ''}</div></div>
-    <div class="cards">${modules.map(module => {
-      const count = countComplete(module), total = module.end - module.start + 1;
-      return `<article><div class="card-top"><span class="module-icon">${module.icon}</span><small>${count === total ? '已完成' : count ? count + ' / ' + total + ' 已完成' : '未开始'}</small></div>
-      <h3>${module.name}</h3><p>${module.description}</p><a href="${moduleLink(module)}">进入实验 →</a></article>`;
-    }).join('')}</div></section>
-  </main>`;
+  const progress=stationBoard.progressOf(session);
+  stationGame.lobby(root, {modules, progress, remote:!!remote, countComplete, visitTask});
+  const next=Math.min(steps.length,progress+1);
+  bindStepReset(lastStep>0 && lastStep<=next ? lastStep : next);
   city ??= createCityView();
   city.root.hidden = false;
   root.querySelector('.hero-preview').prepend(city.root);
@@ -212,24 +264,30 @@ function renderHome() {
       } catch (error) { alert(error.message); return; }
     }
     city?.clearAlignment({discard:true});
+    stationStory.clear(storageKey);
     session = { stepVersion: 2, answers: [], choices: {}, active: {}, tasks: {}, bounds: null, pendingBounds: null, purposes: [], surveyPoints: [], minute: 0 };
     save();
     location.hash = modules[0].id;
   });
-  if (location.hash === '#modules') document.querySelector('#modules').scrollIntoView();
+
 }
 
 function downloadResults() {
   const observations=cityScenarios.forAttempt(session);
+  const assessment=cityAssessment.preview(session);
   const evidence = session.answers.map((answer, index) => ({
     step: index + 1,
     task: steps[index].title,
     setting: steps[index].options.find(([id]) => id === answer)?.[1],
+    points:assessment.rows[index].points, maxScore:assessment.rows[index].max,
+    quiz:cityAssessment.mark(index+1,session.knowledge?.[index+1])||undefined,
+    ...(index===0 && session.purposeAnswer?.length ? {purposeQuiz:cityExperiment.purposeQuiz.grade(session.purposeAnswer,true)} : {}),
+    ...(index===2 && session.referenceAnswers?.plane ? {referenceQuiz:cityExperiment.referenceQuiz.grade(session.referenceAnswers,true)} : {}),
     ...(index<10 ? {windows:times.map((time,minute)=>({
       time,...result(index+1,session.answers.slice(0,index+1),minute,session.surveyPoints),
-    }))} : {tasks:session.tasks[index+1],observations:observations.evidence(index+1,session.tasks[index+1]),points:cityScenarios.weights[index]}),
+    }))} : {tasks:session.tasks[index+1],observations:observations.evidence(index+1,session.tasks[index+1])}),
   }));
-  const data = JSON.stringify({ dataset: '滨水街区测绘实验', bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, ...(session.trafficCase?.dispatchedAt?{trafficResponse:{...session.trafficCase,vehicles:observations.collisionVehicles}}:{}), writtenReport:session.writtenReport, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
+  const data = JSON.stringify({ dataset: '滨水街区测绘实验', assessment, bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, ...(session.trafficCase?.dispatchedAt?{trafficResponse:{...session.trafficCase,vehicles:observations.collisionVehicles}}:{}), writtenReport:session.writtenReport, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
   const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -238,8 +296,9 @@ function downloadResults() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function renderTraining(module, message = '', cameraView, retainedResult, registrySelection) {
-  const progress = session.answers.length;
+function renderTraining(module, message = '', cameraView, retainedResult, registrySelection, finished) {
+  const previousStep=root.dataset.step;
+  const progress = stationBoard.progressOf(session);
   const blocked = progress < module.start - 1;
   const active = session.active[module.id];
   const canView = number => Number.isInteger(number) && number >= module.start && number <= module.end && number <= progress + 1;
@@ -294,89 +353,65 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   // An unfinished attempt may contain selections from the earlier two-reading exercise.
   if(number===19&&!done)for(const id of ['match','level','unknown'])completed.delete(id);
   const tasksDone = () => required.every(([id]) => completed.has(id)) &&
-    (number !== 1 || Boolean(session.purposes?.length));
+    (number !== 1 || Boolean(session.purposes?.length && (done || session.purposeAnswer?.length)));
   let capturingFlight = false;
   const canApply = () => {
-    if (scenario && done) return saveAndAdvance;
+    if (scenario && done) return false;
     if (locked || capturingFlight || !chosen) return false;
     if (number === 17 && fireIncident?.phase !== 'finished') return false;
     if (number === 18 && trafficPhase !== 'finished') return false;
     if (number === 19 && floodPhase !== 'finished') return false;
     return isFlight || tasksDone();
   };
-  const applyText = () => saveAndAdvance ? '保存并进入下一步' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '开始飞行采集' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
-  const nextNumber = number + 1;
-  const nextModule = modules.find(item => nextNumber >= item.start && nextNumber <= item.end);
+  const applyText = () => saveAndAdvance ? '保存并记录任务' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '开始飞行采集' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
   const waitModule = modules.find(item => progress + 1 >= item.start && progress + 1 <= item.end);
-  const currentSteps = steps.slice(module.start - 1, module.end);
   const isPhoto = number === 1 && !blocked;
   const locked = Boolean(remote?.submission);
   const delivered = remote?.submission?.status === 'complete';
   const hasDraft = () => !scenario && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry && !blocked && !locked &&
     (!done || isDirty()) && step.options.some(([id]) => id === chosen);
   const showingDraft = hasDraft();
-  const stepIntro = `<div class="step-count">第 ${number} 步 · 共 ${steps.length} 步</div><h2>${step.title}</h2>${step.description ? `<p>${step.description}</p>` : ''}`;
-  root.innerHTML = `<header class="header training"><div class="container topbar">
-    <a href="#home">← 返回首页</a><h1>${module.name}</h1>
-    <div class="step-actions">
-    ${studentName ? '<span class="student-greeting"></span>' : ''}
-    <button type="button" class="reset-step" id="reset-step"${locked || blocked ? ' disabled' : ''}>重置本步骤</button></div>
-    <span class="save" role="status" data-ilab-save${syncError || !saved ? '' : ' hidden'}>${syncError || (!saved ? syncLabel() : '')}</span>
-    ${remote ? '<button type="button" id="retry-save" hidden>重试保存</button>' : ''}</div></header>
-  <main class="container workspace${isReport ? ' report-workspace' : ''}">
-    <nav class="step-nav" aria-label="本模块步骤"><ol>${currentSteps.map(item => {
-      const completed = item.number <= progress;
-      return `<li><button type="button" data-step="${item.number}"${canView(item.number) ? '' : ' disabled'}${item.number === number ? ' aria-current="step"' : ''}
-        ${completed ? `class="completed" aria-label="第 ${item.number} 步，${item.title}，已完成"` : ''}>
-        <span class="step-badge"${completed ? ' aria-hidden="true"' : ''}>${completed ? '✓' : item.number}</span>
-        <span>${item.title}</span></button></li>`;
-    }).join('')}</ol></nav>
+  const stepIntro = `<h2 class="visually-hidden">${step.title}</h2>`;
+  const game = stationGame.begin(root, {number, blocked, progress, step, locked, remote:!!remote, studentName,
+    completion:isReport && done ? (remote
+      ? delivered ? '实验成绩 '+remote.submission.score+' 分　'+(remote.report?'成绩和报告已回传':'成绩已回传，报告待补传') : '成绩待回传，请打开实验报告核对'
+      : '交班完成　实验成绩 '+cityAssessment.preview(session).score+' 分') : '',
+    saveWarning:syncError || (!saved ? syncLabel() : ''), visitTask});
+  root.insertAdjacentHTML('beforeend', isSources
+    ? `<main class="workspace archive" aria-label="${step.title}"><div id="city-mount"></div></main>`
+    : `<main class="container workspace${isReport ? ' report-workspace' : ''}" aria-label="${step.title}">
     ${isReport ? `<section class="controls report-sheet" aria-label="撰写实验报告">${stepIntro}<div id="written-editor"></div></section>` : `<section class="map" aria-label="教学样例街区">
-      <div class="map-head"><strong>教学样例街区</strong>${isSources || isReference ? '<div class="source-views" role="group" aria-label="资料视图"></div>' : ''}${showingDraft && !isFlight ? '<span class="draft-label">浅红色 · 尚未应用</span>' : ''}${scenario&&(number>16||session.tasks[16]?.includes('packages'))?'<strong class="obs-ready">● 任务就绪</strong>':''}<span data-testid="stage">场景阶段 ${stage} / ${steps.length}</span></div>
+      <div class="map-head"><strong>教学样例街区</strong>${isReference ? '<div class="source-views" role="group" aria-label="资料视图"></div>' : ''}${showingDraft && !isFlight ? '<span class="draft-label">浅红色 · 尚未应用</span>' : ''}${scenario&&(number>16||session.tasks[16]?.includes('packages'))?'<strong class="obs-ready">● 任务就绪</strong>':''}<span data-testid="stage">场景阶段 ${stage} / ${steps.length}</span></div>
       <div id="city-mount"></div><p id="operation-feedback" role="status" hidden></p>
       ${scenario || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<div class="timeline"><strong>观测时间</strong>${Math.max(stage, showingDraft ? number : 0) < 13 ?
         '<span class="time-hint">接入观测后可回放</span>' : `<div>${times.map((time, minute) =>
           `<button type="button" data-minute="${minute}" aria-pressed="${minute === session.minute}">${time}</button>`).join('')}</div>`}</div>`}
     </section>`}
-    <aside class="controls${isReport ? ' report-guide' : ''}" aria-label="${isReport ? '实验报告撰写要求' : '训练操作'}">
-      ${isReport ? '<h2>实验报告撰写要求</h2><div id="written-guide"></div>' : stepIntro}
-      ${isReport && !done ? '' : blocked ? `<div class="control-group"><p>请先完成前序搭建。当前场景显示你已完成的阶段。</p>
+    <section class="controls instrument${isReport ? ' report-guide' : ''}" aria-label="${isReport ? '实验报告撰写要求' : '训练操作'}">
+      ${isReport ? '' : stepIntro}
+      ${isReport && !done ? '' : blocked ? `<div class="control-group"><p>完成前序任务后，就可以进入${module.name}。</p>
         <a class="button" href="${moduleLink(waitModule)}">继续第 ${progress + 1} 步 →</a></div>` :
         `<div class="control-group">
-          ${scenario || isPhoto || isSources || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
+          ${scenario || isPhoto || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
           <select id="choice"${locked ? ' disabled' : ''}></select>`}
           ${isReport ? '' : '<div id="workbench"></div>'}
-          ${isReport || isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
+          ${(saveAndAdvance && done) || isReport || isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
             ${isFlight ? '<span class="source-fill" aria-hidden="true"></span><span data-flight-label>' + applyText() + '</span>' : applyText()}</button>`}
           ${isFlight ? '<div id="flight-status"></div>' : ''}
           ${isReport || isReference || isFieldSurvey || isFlight || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
-          ${done && nextModule && number<11 && (!isFieldSurvey || completed.has('control')) && (!isRegistry || ['building','bridge'].every(kind=>session.objectAssets?.some(asset=>asset.kind===kind))) && (!showingDraft || isFlight) ? `<button type="button" class="button secondary" id="next"${showingDraft ? ' hidden' : ''}>下一步 →</button>` : ''}
           ${done && !showingDraft && number === steps.length ? '<button type="button" class="button secondary" id="export">导出实验结果</button>' : ''}
           ${remote && done && !showingDraft && number === steps.length ? `<div class="control-group">
-            ${delivered ? '<strong>成绩已回传实验空间</strong>' : '<button type="button" class="button" id="ilab-submit">' + (locked ? '重试回传' : '提交到实验空间') + '</button>'}
+            ${delivered ? '<strong>成绩已回传实验空间</strong>' : locked?'<button type="button" class="button" id="ilab-submit">重试回传</button>':''}
             <button type="button" class="button secondary" id="ilab-result">查询回传结果</button>
-            ${delivered && !remote.report ? '<label for="ilab-pdf">实验报告（PDF，可选）</label><input type="file" id="ilab-pdf" accept=".pdf,application/pdf"><button type="button" class="button secondary" id="ilab-report">上传报告</button>' : ''}
+            ${delivered && !remote.report ? '<button type="button" class="button" id="ilab-report">补传实验报告</button><details><summary>另选 PDF</summary><input type="file" id="ilab-pdf" aria-label="替换待上传的 PDF" accept=".pdf,application/pdf"></details>' : ''}
             ${remote.report ? '<p>PDF 实验报告已上传</p>' : ''}
             <p id="ilab-feedback" role="status"></p></div>` : ''}
         </div>`}
-    </aside>
-  </main>`;
+    </section>
+  </main>`);
   const choiceSelect = root.querySelector('#choice');
-  if (studentName) root.querySelector('.student-greeting').textContent = '你好，' + studentName;
-  root.querySelector('#reset-step').addEventListener('click', () => {
-    if (locked || blocked) return;
-    const question = `是否重置 第${number}步 ${step.title}的实验？\n\n注意，一旦重置，本步骤及后续已完成的实验记录和数据将清空，本重置不影响前序步骤的实验内容。`;
-    if (!confirm(question)) return;
-    session = cityExperiment.resetStepProgress(session, number);
-    if (number<=8) city?.clearAlignment({discard:true});
-    stepClock = { step: number, startedAt: Date.now() };
-    city?.setFlightFootprints([]);
-    save(undefined, number);
-    render('本步骤及后续实验记录已重置。');
-    root.querySelector('#reset-step')?.focus();
-  });
+  bindStepReset(number,blocked);
   if (choiceSelect) setChoiceOptions(choiceSelect, step.options, chosen);
-  revealCurrentStep();
   const mount = root.querySelector(isReport ? '#written-editor' : '#city-mount');
   const at = minute => {
     const aligning=isAlignment||isReconstruction||isQuality||isRegistry;
@@ -420,13 +455,13 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     const button = root.querySelector('#apply');
     if (button) {
       button.disabled = !canApply();
+      const close=root.querySelector('[data-use="close-tablet"]');
+      if(close)close.disabled=capturingFlight;
       if (isFlight) {
         button.querySelector('[data-flight-label]').textContent = capturingFlight ? '飞行采集中…' : applyText();
         button.toggleAttribute('data-imported', !capturingFlight && done && !isDirty() && completed.has('capture'));
       } else button.textContent = applyText();
     }
-    const next = root.querySelector('#next');
-    if (isFlight && next) next.hidden = capturingFlight || isDirty();
   }
   function signal(event) {
     if (!mount.isConnected) return;
@@ -457,6 +492,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       statusHost: isFlight ? root.querySelector('#flight-status') : null,
       updateFlightSettings(settings) {
         flightSettings = session.flightSettings = settings;
+        game.fieldGoal();
         record('capture', {selected:false, persist:false});
         updateApplyState();
         drawScene();
@@ -526,23 +562,26 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       showStreamOverview(){stationFocus=null;drawScene();city.showStreamOverview();},
       attachCamera: canvas => city?.attachCamera(canvas) };
   }
+  const taskQuiz=!blocked && mountTaskQuiz({
+    root,number,done,locked,knowledge:session.knowledge,
+    saveChoice(choice) {
+      session.knowledge={...session.knowledge,[number]:choice};
+      save();
+    }
+  });
+  let stepQuiz=taskQuiz?.phase==='brief'?taskQuiz:undefined;
   if (isPhoto) {
     function resetScopeDraft() {
       session.pendingBounds = null;
       delete session.choices[1];
       completed.clear();
       session.tasks[1] = [];
+      stepQuiz.update();
       save();
       updateApplyState();
-      root.querySelector('#next')?.remove();
     }
     mountSurveyMap(mount, root.querySelector('#workbench'), {
-      chosen, bounds: session.pendingBounds || session.bounds, appliedBounds: session.bounds, appliedChoice: session.answers[0], purposes: session.purposes || [], locked,
-      onPurposesChange(purposes) {
-        session.purposes = purposes;
-        save();
-        updateApplyState();
-      },
+      chosen, bounds: session.pendingBounds || session.bounds, appliedBounds: session.bounds, appliedChoice: session.answers[0], locked,
       onInvalid: resetScopeDraft,
       onEditing: resetScopeDraft,
       onSelect({choice, bounds}) {
@@ -555,7 +594,17 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         render('测区已圈定。应用后，后续模型将按此边界生成。');
       }
     });
-  } else if (!isReport && !isReference && !isCoverage) {
+    stepQuiz=mountPurposeQuiz({
+      root, body:root.querySelector('#workbench'), done, locked, answer:session.purposeAnswer,
+      hasScope:()=>completed.has('bounds') && citySurveyMap.valid(session.pendingBounds || session.bounds),
+      saveChoice(selected) {
+        session.purposeAnswer=selected;
+        session.purposes=cityExperiment.purposeQuiz.applied(selected);
+        save();
+        updateApplyState();
+      }
+    });
+  } else if (!isReport && !isSources && !isReference && !isFieldSurvey && !isCoverage) {
     city ??= createCityView();
     city.root.hidden = false;
     mount.append(city.root);
@@ -567,14 +616,15 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       });
     }
   }
-  if (isSources) {
-    mountSourceMaterials({
-      body: root.querySelector('#workbench'), toolbar: root.querySelector('.source-views'),
-      mount, cityRoot: city.root, completed, locked, record, drawScene,
-    });
-  }
   if (isReference) {
-    mountReferenceWork({
+    stepQuiz=mountReferenceWork({
+      root,answers:cityExperiment.referenceQuiz.read(session.referenceAnswers),
+      saveChoice(id,answers) {
+        if(done || locked || !mount.isConnected)return;
+        session.referenceAnswers={...answers};
+        record(id,{persist:false});
+        save();
+      },
       body: root.querySelector('#workbench'), toolbar: root.querySelector('.source-views'),
       mount, completed, done, locked, record,
       verify() {
@@ -583,13 +633,14 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       },
     });
   }
+  let fieldSurvey;
   if (isFieldSurvey) {
-    mountFieldSurvey({
-      body: root.querySelector('#workbench'), setPlacement: city.setSurveyPlacement, bounds: surveyBounds, points: surveyPoints, done:done && completed.has('control'), locked,
+    fieldSurvey=mountFieldSurvey({
+      root, mount, body:root.querySelector('#workbench'), plan:stationGame.basePlan(), goal:game.fieldGoal,
+      bounds:surveyBounds, points:surveyPoints, done:done && completed.has('control'), locked,
       savePoints(points) {
         surveyPoints = session.surveyPoints = points;
         save();
-        drawScene();
       },
       finish() {
         record('control', {persist:false});
@@ -613,7 +664,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       finish: applyStep,
       reposition() {
         if (!confirm('重新布设控制点后需要按新点位重新拼接和连线。已保存的检查点和航片会保留。继续？')) return;
-        session.surveyPoints=surveyPoints.filter(point=>point.kind==='check');
+        session.surveyPoints=surveyPoints.filter(point=>point.kind==='check').map(p=>({...p,rtk:true}));
         session.tasks[4]=[];
         session.tasks[7]=[];
         setActive(module,4);
@@ -638,8 +689,8 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       checks:cityExperiment.qualityChecks(session.answers,surveyPoints,surveyBounds),
       refined:session.tasks[8]?.includes('refined'),
       finish() {
-        record('residuals',{persist:false});
-        applyStep();
+        if (done) game.board();
+        else applyStep();
       },
     });
   } else if (isRegistry) {
@@ -649,23 +700,27 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       refined:session.tasks[8]?.includes('refined'),records:session.objectAssets,
       initialSelection:registrySelection,
       saveRecords(records) { session.objectAssets=records;save(); },
-      finish(id) { applyStep(id); },
+      finish(id) {
+        if (done) game.board();
+        else applyStep(id);
+      },
     });
   }
-  if (!blocked && !isReport) {
+  if (!blocked && !isReport && !isSources) {
     updateApplyState();
     const body = root.querySelector('#workbench');
     if (scenario) monitoringWork.open(number, kit(body));
-    else if (isFlight || (chosen && !locked && !isPhoto && !isSources && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry)) {
+    else if (isFlight || (chosen && !locked && !isPhoto && !isReference && !isFieldSurvey && !isCoverage && !isAlignment && !isReconstruction && !isQuality && !isRegistry)) {
       surveyWork.open(number, kit(body));
     }
   }
   if (isReport) {
     mountWrittenReport({
-      editor:mount, guide:root.querySelector('#written-guide'), initial:session.writtenReport,
-      locked, message, retest:()=>session.report, model:observations,
-      async persist(report) {
-        const finish = session.answers.length===19;
+      editor:mount, initial:session.writtenReport,locked,done,remote:!!remote,
+      message, retest:()=>session.report, model:observations,
+      assess:writtenReport=>cityAssessment.preview({...session,writtenReport}),
+      async persist(report,handIn) {
+        const finish = handIn && session.answers.length===19;
         const previousTasks=session.tasks[20];
         session.writtenReport=report;
         if(finish){
@@ -680,8 +735,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
           }
           throw new Error(remote ? (syncError || '同步失败，请重试保存。') : '浏览器未能保存报告，可先导出 PDF 保留内容。');
         }
-        const text='实验报告已保存。';
-        if(!done && session.answers.length===20 && mount.isConnected)render(text);
+        const text=handIn||done?'实验报告已保存。':'草稿已保存，可继续填写。';
+        if(handIn && mount.isConnected){
+          if(remote)await ilabAction('submit',undefined,true);
+          else render(text,{finished:number});
+        }
         return text;
       }
     });
@@ -696,11 +754,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     function bindAction(id, action, getFile) {
       root.querySelector(id)?.addEventListener('click', event => {
         const file = getFile?.();
-        if (getFile && !file) {
+        if (getFile && !file && !remote.draft.writtenReport) {
           feedback.textContent = '请先选择 PDF 实验报告。';
           return;
         }
-        event.currentTarget.disabled = true;
+        root.querySelectorAll('.report-guide button').forEach(button=>button.disabled=true);
         feedback.textContent = '正在处理…';
         void ilabAction(action, file);
       });
@@ -717,14 +775,19 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     render();
     root.querySelector('#choice')?.focus();
   });
-  async function applyStep(registrySelection) {
+  async function applyStep(registrySelection,advanceOnClose=false) {
     if (!canApply() || !step.options.some(([id]) => id === chosen)) return;
+    if (taskQuiz && taskQuiz.pending()) {
+      return taskQuiz.open(()=> {
+        if (mount.isConnected) void applyStep(registrySelection,advanceOnClose);
+      });
+    }
     if(saveAndAdvance){
       if(!mount.isConnected||location.hash!==moduleLink(module))return;
       const previousActive=session.active;
-      session.active={...previousActive,[module.id]:number,[nextModule.id]:nextNumber};
+      session.active={...previousActive,[module.id]:number};
       if(!locked){
-        if(!done)session.answers[number-1]=chosen;
+        session.answers[number-1]=chosen;
         if(number===13)session.streamPose=city.scenePose(13);
         if(number===16)session.fusionPose=city.scenePose(16);
         // Historical completions can have a different set of assessment criteria.
@@ -736,8 +799,8 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
           return;
         }
       }
-      if(nextModule.id!==module.id)location.hash=moduleLink(nextModule);
-      else render(undefined,{keepReconstruction:true});
+      if(advanceOnClose)return visitTask(number+1);
+      render(undefined,{keepReconstruction:true,finished:number});
       return;
     }
     const resetLater = number < progress && isDirty();
@@ -755,6 +818,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     if (resetLater) {
       if (number<=8) city?.clearAlignment({discard:true});
       session.answers.length = number - 1;
+      session.knowledge = cityAssessment.read(session.knowledge,number);
       if(number<13){delete session.streamTime;delete session.streamPose;}
       if(number<16){delete session.fusionJournal;delete session.fusionPose;}
       if(number<17)delete session.fireDispatchAt;
@@ -764,6 +828,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       delete session.report;
       delete session.writtenReport;
       if (number < 4) session.surveyPoints = [];
+      if (number < 3) delete session.referenceAnswers;
       if (number < 10) delete session.objectAssets;
       if (number < 5) {
         delete session.flightSettings;
@@ -786,24 +851,39 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     session.active[module.id] = number;
     save(stepClock);
     stepClock = { step: number, startedAt: Date.now() };
-    render(isReference || isFieldSurvey || isFlight || isAlignment ? '' : isCoverage ? '测区内的补采结果已保存。' : isSources ? '三份资料已应用到本次工程。' : '已应用。查看三维场景中的变化。', {keepReconstruction:isReconstruction||isQuality||isRegistry,registrySelection:isRegistry?registrySelection:null});
-    root.querySelector(isFlight ? '.flight-inspect' : isQuality ? '.quality-report-link' : isReference || isFieldSurvey || isAlignment || isReconstruction ? '#next' : '#apply')
+    if(advanceOnClose && (saved || remote))return visitTask(number+1);
+    render(isReference || isFieldSurvey || isFlight || isAlignment ? '' : isCoverage ? '测区内的补采结果已保存。' : isSources ? '三份资料已应用到本次工程。' : '已应用。查看三维场景中的变化。', {keepReconstruction:isReconstruction||isQuality||isRegistry,registrySelection:isRegistry?registrySelection:null,finished:!done || resetLater ? number : 0});
+    root.querySelector(isFlight ? '[data-use="close-tablet"]' : isQuality ? '.quality-report-link' : '#apply')
       ?.focus({preventScroll:isReconstruction||isQuality||isRegistry});
   }
   root.querySelector('#apply')?.addEventListener('click', applyStep);
-  root.querySelector('#next')?.addEventListener('click', () => {
-    session.active[nextModule.id] = nextNumber;
-    save();
-    if (nextModule.id !== module.id) location.hash = nextModule.id;
-    else render(undefined,{keepReconstruction:isReconstruction||isQuality||isRegistry});
+  game.mount({finished: saved ? finished : 0, city, surveyBounds, fieldSurvey, stepQuiz,
+    story: {
+      intro:number===1 && !progress && !scopePending && !session.purposeAnswer?.length,
+      resume:!previousStep,
+      scope:session.answers[0],
+      reposition:number===4 && session.answers[3]==='field' && !completed.has('control'),
+      key:storageKey
+    },
+    leaveTablet(putAway) {
+      if(capturingFlight || !mount.isConnected)return;
+      if(isReport)return putAway();
+      if(done && !isDirty() && (!isFlight || completed.has('capture')))return visitTask(number+1);
+      // Closing may commit an already finished task, never trigger a capture
+      // or bypass a required operation.
+      if(!isFlight && !done && tasksDone() && canApply() && root.querySelector('#apply')){
+        return applyStep(null,true);
+      }
+      return putAway();
+    },
+    collectMaterials() {
+      if (!isSources || locked || done || !mount.isConnected) return;
+      // One hand-in with the original three material ids for progress and assessment.
+      for (const [id] of cityExperiment.materials) record(id, {persist:false});
+      applyStep();
+    }
   });
   root.querySelector('#export')?.addEventListener('click', downloadResults);
-  root.querySelectorAll('[data-step]').forEach(button => {
-    button.addEventListener('click', () => {
-      setActive(module, Number(button.dataset.step));
-      root.querySelector(`[data-step="${button.dataset.step}"]`)?.focus();
-    });
-  });
   root.querySelectorAll('[data-minute]').forEach(button => {
     button.addEventListener('click', () => {
       setMinute(Number(button.dataset.minute));
@@ -813,11 +893,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   });
 }
 
-function render(message,{keepReconstruction=false,registrySelection}={}) {
+function render(message,{keepReconstruction=false,registrySelection,finished=0}={}) {
   const openRubric=root.querySelector('details[data-score-step][open]')?.dataset.scoreStep;
-  const activeStep=()=>root.querySelector('.step-nav [aria-current="step"]')?.dataset.step;
+  const activeStep=()=>root.dataset.step;
   const previousStep=activeStep();
-  const panelScroll=['.workspace > aside','.report-sheet','#city-mount'].map(selector=>
+  const panelScroll=['.instrument','.report-sheet','#city-mount'].map(selector=>
     [selector,root.querySelector(selector)?.scrollTop || 0]);
   const cameraView=city?.locatedCameraView();
   const retainedResult=keepReconstruction?city?.finishedReconstruction():null;
@@ -827,8 +907,8 @@ function render(message,{keepReconstruction=false,registrySelection}={}) {
   city?.setOperation?.(null);
   city?.attachCamera(null);
   const module = modules.find(item => location.hash === moduleLink(item));
-  if (module) renderTraining(module, message, cameraView, retainedResult,registrySelection);
-  else renderHome();
+  if (module) renderTraining(module, message, cameraView, retainedResult,registrySelection,finished);
+  else renderHome(Number(previousStep));
   if(openRubric){
     const rubric=root.querySelector('details[data-score-step]');
     if(rubric?.dataset.scoreStep===openRubric)rubric.open=true;
@@ -897,7 +977,6 @@ async function start() {
     render();
     if (location.hash !== '#modules') window.scrollTo(0, 0);
   });
-  window.addEventListener('resize', revealCurrentStep);
   render();
   if (remote && pending.length) void flush();
 }

@@ -42,11 +42,13 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
     <div class="quality-report-actions">
       <button class="button" type="button" data-quality-generate disabled>生成质检报告</button>
       <a class="quality-report-link" aria-haspopup="dialog" hidden>质检报告</a>
+      <button class="button" type="button" data-quality-next hidden>下一步</button>
     </div>`;
   const table=body.querySelector('table');
   const status=body.querySelector('.quality-status');
   const generate=body.querySelector('[data-quality-generate]');
   const link=body.querySelector('.quality-report-link');
+  const next=body.querySelector('[data-quality-next]');
   const rows=checks.map(({field,model,plane,height},index)=>{
     const line=table.tBodies[0].insertRow();
     const label=document.createElement('th');
@@ -139,9 +141,11 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
   }
 
   function showReport(image) {
+    table.hidden=generate.hidden=true;
     link.href=image;
-    link.hidden=false;
+    link.hidden=next.hidden=false;
   }
+  next.onclick=finish;
   link.onclick=event=>{
     event.preventDefault();
     const dialog=document.createElement('dialog');
@@ -181,9 +185,10 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
       } finally { snapshot.remove(); }
     }
     if (!body.isConnected) return;
-    showReport(image);
     generate.removeAttribute('aria-busy');
-    finish();
+    record('residuals');
+    showReport(image);
+    link.focus({preventScroll:true});
   };
   if (initialReport&&rows.length===3) showReport(makeQualityReportImage(table));
   refresh();

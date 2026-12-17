@@ -118,7 +118,7 @@ async function handleApi(request, url, op, db, client, title) {
         if (progressOperation(attempt, data)) await persist();
         break;
       }
-      case 'submit': await service.submit(student, attempt); break;
+      case 'submit': await service.submit(student,attempt,url.searchParams.get('revision')); break;
       case 'report':
         await service.uploadReport(student, attempt, url.searchParams.get('filename'), () => readBody(request, 5 * 1024 * 1024));
         break;
@@ -136,6 +136,13 @@ async function handleApi(request, url, op, db, client, title) {
       }
     }
     return json({attempt:summary(attempt)});
+  } catch (error) {
+    // A lost acknowledgement can leave a frozen submission awaiting reconciliation.
+    if(error instanceof LabError && attempt.submission && ['submit','report'].includes(op) &&
+        url.searchParams.get('originId')===attempt.originId){
+      return json({error:error.message,code:error.code,attempt:summary(attempt)},error.status);
+    }
+    throw error;
   } finally {
     await db.prepare('UPDATE ilab_students SET lease=NULL,lease_until=0 WHERE student_key=? AND lease=?').bind(key, lease).run();
   }

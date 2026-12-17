@@ -35,7 +35,7 @@ globalThis.createCityView = function createCityView() {
   let playing = !reduced, previewPlaying = !reduced;
   const start = { azimuth: .23, elevation: .86, zoom: 1, shiftY: 0, street: false, x: -15, y: 4, z: 17 };
   const pose = { ...start };
-  const showcaseStart = { ...start, azimuth: .335, elevation: .66, zoom: 1.19, x: -8, z: 16 };
+  const showcaseStart = { ...start, azimuth: .14, elevation: .414, zoom: 1.07, x: 9, z: 1 };
   const showcase = { ...showcaseStart };
   const view = () => preview ? showcase : pose;
   function init() {
@@ -367,8 +367,20 @@ globalThis.createCityView = function createCityView() {
       complete?.();
     }
   }
-  function positionCamera(width, height) {
-    const p = view(), aspect = width / height;
+  let tableLift=null;
+  function positionCamera(width, height, tabletop) {
+    // Keep the scene's survey pose untouched while viewing the model from the desk.
+    const p = tabletop ? {...overview(), azimuth:.12, elevation:.417, y:3, shiftY:0} : view();
+    if (tabletop) {
+      p.zoom *= 1.12;
+      p.z -= 10 / p.zoom;
+      if (tableLift!==null) {
+        for(const key of ['x','y','z','azimuth','elevation','zoom','shiftY']) {
+          p[key]=T.MathUtils.lerp(p[key],pose[key],tableLift);
+        }
+      }
+    }
+    const aspect = width / height;
     camera.aspect = aspect;
     camera.fov = p.street ? 57 : 30;
     const frustumHeight = Math.max(239, 405 / aspect);
@@ -613,7 +625,8 @@ globalThis.createCityView = function createCityView() {
     if (preview && active && !drag)
       showcase.azimuth += dt * .036;
     advanceCamera(time);
-    positionCamera(width, height);
+    const tabletop = !preview && (tableLift!==null || root.closest('.playing[data-view="room"]:is([data-place="studio"],[data-place="station"])'));
+    positionCamera(width, height, tabletop);
     if(focusStarted===null&&!cameraTransition)focusStarted=time;
     const focus=visual.scenario?.stationFocus;
     const focused=focus&&focusStarted!==null;
@@ -650,8 +663,12 @@ globalThis.createCityView = function createCityView() {
     }
     showMonitor(time, width, height, dpr);
     renderer.render(scene, camera);
-    const markers = report.markers.filter(({point: [x, , z]}) => !bounds ||
+    let markers = report.markers.filter(({point: [x, , z]}) => !bounds ||
       (x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ));
+    if (tabletop && visual.scenario?.number===19) {
+      const bank = cityScenarios.sites.B.station;
+      markers = [{point:bank.position, text:'西岸水尺　'+visual.scenario.floodEvent.level+' cm',liftRatio:.09}];
+    }
     if (!preview && !alignment && visual.stage < 8 && (visual.cadBasemap || visual.stage >= 4) && visual.surveyPoints?.length) {
       for (const {x,z,name,kind} of cityExperiment.surveyRows(visual.surveyPoints)) {
         markers.push({point:[x,cadHeight,z],text:name,kind,step:4});
@@ -849,6 +866,14 @@ globalThis.createCityView = function createCityView() {
       const selected=visual.scenario.stationFocus;
       return {...pose,...(selected?{stationId:selected.id}:{}),...(step===16?{playing}:{})};
     },
+    topView(){
+      cameraTransition=null;
+      const centre=overview();
+      Object.assign(pose,centre,{azimuth:0,elevation:Math.PI/2-.001, y:2,
+        z:bounds?(bounds.minZ+bounds.maxZ)/2:0});
+      request();
+    },
+    setTableLift(progress){tableLift=progress;request();},
     showStreamOverview(){
       cameraTransition=null;
       Object.assign(pose,overview());

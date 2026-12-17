@@ -6,6 +6,29 @@ globalThis.cityExperiment = (() => {
     ['water', '河流水位与积水监测'],
     ['facilities', '城市空间与设施管理'],
   ];
+  const purposeQuiz = {
+    id:'purpose', title:'判断系统用途', multiple:true,
+    prompt:'根据测绘站提供的路口视频、水位观测和设施台账，这套数字孪生系统能直接支持哪些工作？',
+    options:[purposes[0],purposes[1],['certainty','百分之百准确地预知下个月每一起交通事故的时间和地点'],purposes[2]],
+    correct:purposes.map(([id])=>id),
+    explanation:'路口视频、水位观测和设施台账分别支持交通监测、积水分析和设施管理。数字孪生可以预测事故风险，但驾驶人的临时决定等因素存在不确定性，无法准确预知未来的每一起事故。',
+    read(value) {
+      return this.options.map(([id])=>id).filter(id=>Array.isArray(value) && value.includes(id));
+    },
+    applied(value) {
+      const selected=this.read(value);
+      const valid=selected.filter(id=>this.correct.includes(id));
+      return valid.length || !selected.length ? valid : [...this.correct];
+    },
+    grade(value,practicalDone) {
+      const selected=this.read(value);
+      const valid=selected.filter(id=>this.correct.includes(id));
+      const theory=selected.length!==valid.length || !valid.length?0:valid.length===this.correct.length?2:1;
+      const practice=practicalDone?4:0;
+      return {selected,theory,practice,score:theory+practice,correct:this.correct,
+        scoringModel:'系统用途全对得 2 分，仅漏选得 1 分，错选得 0 分。完成测区划定得 4 分。'};
+    }
+  };
   const modules = [
     { id: 'city-twin', name: '数字孪生城市搭建环节', icon: '城', start: 1, end: 10, description: '从调查范围和测量控制开始，采集影像、核验模型，交付可查询的滨水街区。' },
     { id: 'data-fusion', name: '多源数据融合环节', icon: '融', start: 11, end: 16, description: '部署设备并关联空间对象，将温度、水位和视频观测清洗为三套业务数据集。' },
@@ -21,9 +44,60 @@ globalThis.cityExperiment = (() => {
     const legacy = applied && marks.includes('sources');
     return materials.filter(([id]) => legacy || marks.includes(id)).map(([id]) => id);
   }
+  // Used by both the station and the iLab scorer. Store option IDs only.
+  const referenceQuiz = (() => {
+    const questions = [
+      {
+        id:'plane', title:'确认平面坐标框架',
+        prompt:'要将三张图与我国现行国家基础地理数据叠加，建立平面坐标时应采用哪个大地坐标系？',
+        options:[
+          ['beijing54','1954年北京坐标系'],
+          ['xian80','1980西安坐标系'],
+          ['cgcs2000','CGCS2000（2000国家大地坐标系）'],
+          ['wgs84','WGS 84（1984世界大地坐标系）']
+        ],
+        correct:'cgcs2000',
+        explanation:'CGCS2000 以地球质量中心为原点，是我国现行的国家大地坐标系。三张图采用同一基准后，还要核对投影和分带，才能让同一座桥在图上对齐。'
+      },
+      {
+        id:'height', title:'确认高程框架',
+        prompt:'要把河流水位、桥面和道路的高程统一到我国现行国家高程基准，应选用哪一项？',
+        options:[
+          ['yellow56','1956年黄海高程系'],
+          ['national85','1985国家高程基准'],
+          ['ellipsoid','GNSS 椭球高（大地高）'],
+          ['gauge','本地水尺零点']
+        ],
+        correct:'national85',
+        explanation:'1985国家高程基准采用青岛验潮站多年验潮资料确定的平均海水面作为零高程面。比较水位与路面高程时，要先把水尺读数换算到这个基准。'
+      }
+    ];
+    function read(value, saved) {
+      const answers={};
+      for(const {id,options} of questions){
+        const selected=saved?.[id] ?? value?.[id];
+        if(!options.some(([key])=>key===selected))break;
+        answers[id]=selected;
+      }
+      return answers;
+    }
+    function grade(value, practicalDone) {
+      const answers=read(value);
+      const items=questions.map(({id,title,options,correct})=>({
+        id,title,selected:answers[id] || null,
+        choice:options.find(([key])=>key===answers[id])?.[1] || null,
+        answer:options.find(([key])=>key===correct)[1],
+        score:answers[id]===correct?1:0,
+      }));
+      const theory=items.reduce((sum,item)=>sum+item.score,0);
+      const practice=practicalDone?2:0;
+      return {items,theory,practice,score:theory+practice,complete:items.every(item=>item.selected),
+        scoringModel:'平面坐标框架和高程框架各 1 分，按首次提交计分。完成三图选点、坐标转换与核对得 2 分。'};
+    }
+    return {questions,read,grade};
+  })();
   const referenceInputs = [
-    ['plane', '平面坐标框架：CGCS2000（2000国家大地坐标系）'],
-    ['height', '高程框架：1985国家高程基准'],
+    ...referenceQuiz.questions.map(({id,title})=>[id,title]),
     ...materials,
   ];
   const referenceTasks = [...referenceInputs, ['converted', '坐标转换完成'], ['verified', '核对无误']];
@@ -40,6 +114,26 @@ globalThis.cityExperiment = (() => {
   }
   const surveyKinds = { control: '控制点', check: '检查点' };
   const surveyLimit = 3;
+  // The known reference is the antenna at B, 2 m above the surveyed west-bank
+  // mark. Coordinates are already on the course grid (east, north, normal height).
+  const rtkBase=Object.freeze({X:-14,Y:-6,H:5});
+  const poleHeight=2;
+  const cm=value=>Number(value.toFixed(2)) || 0;
+  function groundHeight(elevation) {
+    return elevation+(bankCrest-citySurveyMap.bankProfile(4)[4][1]);
+  }
+  // Simulate the local baseline after GNSS processing and height conversion.
+  // The physical pole and the height entered in the rover are distinct inputs.
+  function simulateBaseline({x,z},enteredHeight=poleHeight) {
+    const {elevation}=citySurveyMap.surveySurface(x,z);
+    return {
+      dX:cm(cm(x)-rtkBase.X),dY:cm(cm(-z)-rtkBase.Y),
+      dH:cm(cm(groundHeight(elevation))+poleHeight-rtkBase.H),poleHeight:enteredHeight
+    };
+  }
+  function reduceBaseline({dX,dY,dH,poleHeight}) {
+    return {X:cm(rtkBase.X+dX),Y:cm(rtkBase.Y+dY),H:cm(rtkBase.H+dH-poleHeight)};
+  }
   function surveyPointsInBounds(points, bounds) {
     if (!Array.isArray(points) || !bounds) return [];
     const accepted = [];
@@ -50,17 +144,31 @@ globalThis.cityExperiment = (() => {
       if (!Number.isFinite(x) || !Number.isFinite(z) || x < bounds.minX || x > bounds.maxX ||
           z < bounds.minZ || z > bounds.maxZ || counts[kind] >= surveyLimit ||
           accepted.some(point => Math.hypot(point.x - x, point.z - z) < 1)) continue;
-      accepted.push({kind,x,z});
+      // Earlier local and iLab records predate per-point RTK acquisition.
+      const recorded = item.rtk === true && ['student','team'].includes(item.measuredBy);
+      accepted.push({kind,x,z,...(typeof item.rtk==='boolean'?{rtk:item.rtk}:{}),
+        // Reconstruct the deterministic fix from the validated pin on restore.
+        ...(recorded?{measuredBy:item.measuredBy,observation:simulateBaseline(item)}:{})});
       counts[kind]++;
     }
     return accepted;
   }
+  // One rover occupation teaches the sequence. The rest of the crew supplies
+  // the remaining simulated observations at the student's own pin coordinates.
+  function completeSurvey(points, studentIndex, fix) {
+    if (points.length!==surveyLimit*2 || (!points[studentIndex] && !points.some(p=>p.rtk))) return points;
+    return points.map((point,i)=>point.rtk ? point : {
+      ...point, rtk:true, measuredBy:i===studentIndex?'student':'team',
+      observation:i===studentIndex && fix ? fix : simulateBaseline(point)
+    });
+  }
   function surveyRows(points) {
     const counts = { control: 0, check: 0 };
-    const datumOffset=bankCrest-citySurveyMap.bankProfile(4)[4][1];
-    return points.map(({kind,x,z}) => {
+    return points.map(({kind,x,z,measuredBy,observation}) => {
       const {surface,elevation}=citySurveyMap.surveySurface(x,z);
-      return {kind,x,z,name:surveyKinds[kind]+ ++counts[kind],X:x,Y:-z,H:elevation+datumOffset,surface,elevation};
+      const coordinates=observation ? reduceBaseline(observation) : {X:x,Y:-z,H:groundHeight(elevation)};
+      return {kind,x,z,name:surveyKinds[kind]+ ++counts[kind],...coordinates,surface,elevation,
+        ...(measuredBy?{measuredBy}:{})};
     });
   }
   const flightParameters = [
@@ -131,7 +239,7 @@ globalThis.cityExperiment = (() => {
     ['划定范围和用途', '选择调查范围', '确定项目的边界在哪，以及建出来的模型是给谁用的（是做宏观城市规划，还是微观的交通仿真）。', [['river', '滨水片区 · 岸线与低洼路段'], ['block', '街区片区 · 路口与沿街建筑'], ['manual', '手动圈选区域']]],
     ['收集现有资料', '建立资料清单', '寻找测区内已有的、可复用的基础地理数据，避免重复劳动。', [['base', '导入三份基础资料'], ['full', '基础资料加历史汛情记录']]],
     ['统一坐标与高程', '设置参考系', '确认平面和高程框架，在三张资料图上选择同一处湖泊，再转换并核对。', [['transform', '以景观湖为公共点转换并核对'], ['local', '保留原始坐标以检查偏移']]],
-    ['布设控制点与检查点', '安排测量点位', '在街区图上布设 3 个控制点和 3 个检查点，再派出外业人员获取真实三维空间坐标数据。', [['field', '外业测量 3 个控制点和 3 个检查点'], ['spread', '两端布控并留出独立检查点'], ['cluster', '集中布控并留出远端检查点']]],
+    ['布设控制点与检查点', '安排测量点位', '在图台上分散布设 3 个控制点和 3 个检查点。派出外业人员，用 GNSS RTK 流动站测量一个点，其余点位由外业组模拟测量。控制点参与空中三角测量，检查点单独留作精度检验。', [['field', '外业测量 3 个控制点和 3 个检查点'], ['spread', '两端布控并留出独立检查点'], ['cluster', '集中布控并留出远端检查点']]],
     ['设计航线并采集', '选择航摄方案', '在工程范围内排布航带，操作无人机（或无人机集群）按照规划航线对测区进行拍照', [['grid', '平行航带 · 垂直摄影'], ['oblique', '交叉航带 · 增加倾斜摄影']]],
     ['检查覆盖情况并补采', '检查航片缺口', '检查测区内的待核查区域，判断航片问题，选择补拍方式，再根据局部影像验收。', [['all', '核查并补采测区内的区域'], ['bank', '加拍岸脚和护岸衔接处'], ['corner', '绕拍楼角和立面遮挡区']]],
     ['对齐照片并生成点云', '照片拼接与控制点定位', '观察多角度照片如何形成立体点云，再用外业控制点将点云定位到测区。', [['anchored', '自动拼接并关联三个外业控制点'], ['control', '匹配特征并引入控制点'], ['position', '匹配特征并仅用机载初值定位']]],
@@ -312,16 +420,19 @@ globalThis.cityExperiment = (() => {
       answers: draft.answers.slice(0, number - 1),
       tasks: keepEarlier(draft.tasks),
       choices: keepEarlier(draft.choices),
+      knowledge: keepEarlier(draft.knowledge),
       active: Object.fromEntries(Object.entries(draft.active || {}).filter(([, step]) => step < number)),
     };
     const module = modules.find(item => number >= item.start && number <= item.end);
     next.active[module.id] = number;
     if (number === 1) {
+      delete next.purposeAnswer;
       next.bounds = null;
       next.pendingBounds = null;
       next.purposes = [];
     }
     if (number <= 4) next.surveyPoints = [];
+    if (number <= 3) delete next.referenceAnswers;
     if (number <= 10) delete next.objectAssets;
     if (number <= 5) {
       delete next.flightSettings;
@@ -338,5 +449,5 @@ globalThis.cityExperiment = (() => {
     return next;
   }
 
-  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, materials, importedMaterials, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, surveyPointsInBounds, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
+  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, purposeQuiz, materials, importedMaterials, referenceQuiz, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, rtkBase, poleHeight, simulateBaseline, reduceBaseline, surveyPointsInBounds, completeSurvey, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
 })();

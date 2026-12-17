@@ -37,7 +37,7 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
   let active;
   mount.innerHTML = `<div class="coverage-toolbar">
     <strong>航片覆盖检查 · ${Number(width.toFixed(1))} × ${Number(height.toFixed(1))} m</strong><label><input type="checkbox" data-footprint-toggle> 叠加第 5 步航片图幅</label>
-    </div><div class="coverage-map" style="aspect-ratio:${width}/${height}">
+    </div><div class="coverage-map" style="aspect-ratio:${width}/${height};--coverage-ratio:${width/height}">
       <img src="${ortho}" style="${imagePlacement(scope)}" alt="第 1 步已划定测区的航拍总览">
       <div class="coverage-footprints" hidden aria-hidden="true"></div>
       ${cases.map(({id},i) => {
@@ -64,31 +64,18 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
   const instructions = document.createElement('p');
   instructions.className = 'coverage-instructions';
   const fields = document.createElement('div');
-  fields.className = 'coverage-controls';
+  fields.className = 'coverage-controls control-group';
   const feedback = document.createElement('p');
   feedback.className = 'sw-status';
   feedback.setAttribute('role','status');
-  body.append(instructions,fields);
+  const overview = document.createElement('button');
+  overview.type = 'button';
+  overview.className = 'return-flight';
+  overview.textContent = '← 返回航拍总览';
+  body.append(overview);
 
   function imagePlacement([x,y,w,h]) {
     return `width:${100/w}%;height:${100/h}%;left:${-x/w*100}%;top:${-y/h*100}%`;
-  }
-
-  function visibleCrop(frame,src) {
-    const [x,y,w,h] = frame;
-    let [sx,sy,sw,sh] = scope;
-    if (src===oblique) {
-      // Match the view windows at the identified ground landmark across the sample viewpoints.
-      const [anchorX,anchorY] = coverageSites[active.id];
-      const [, ,baseWidth,baseHeight] = active.before;
-      sx = x + ((sx-anchorX)/baseWidth+active.target[0])*w;
-      sy = y + ((sy-anchorY)/baseHeight+active.target[1])*h;
-      sw = sw/baseWidth*w;
-      sh = sh/baseHeight*h;
-    }
-    const left = Math.max(x,sx), top = Math.max(y,sy);
-    const right = Math.min(x+w,sx+sw), bottom = Math.min(y+h,sy+sh);
-    return [(left-x)/w,(top-y)/h,(right-left)/w,(bottom-top)/h];
   }
 
   function bridgeTraffic(src,[viewX,viewY],later) {
@@ -115,16 +102,15 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
   }
 
   function imagePanel({src,crop,label,effect,position,mark=false,verified=false,later=false}) {
-    const visible = visibleCrop(crop,src);
-    const aspect = crop[2]*visible[2]/(crop[3]*visible[3])*(src===ortho ? 1490/1055 : 836/470);
-    return `<figure><figcaption>${label}</figcaption><div class="coverage-image" style="aspect-ratio:${aspect}">
-      <div class="coverage-frame" style="${imagePlacement(visible)}">
+    // Bounds select the overview and its sites. Each detail crop already frames the full sample.
+    const aspect = crop[2]/crop[3]*(src===ortho ? 1490/1055 : 836/470);
+    return `<figure><figcaption>${label}</figcaption><div class="coverage-image" style="--image-ratio:${aspect}">
       <img src="${src}" alt="${active.name}，${label}" style="${imagePlacement(crop)}">
       ${active.sameView ? bridgeTraffic(src,crop,later) : ''}
       ${effect ? `<span class="coverage-effect" data-effect="${effect}" data-frame="${position}" aria-hidden="true"></span>` : ''}
       ${mark ? `<span class="coverage-target" data-verified="${verified}" aria-hidden="true"
         style="left:${active.target[0]*100}%;top:${active.target[1]*100}%"></span>` : ''}
-      </div></div>${mark ? `<p class="coverage-landmark">${verified ? '已验收' : '框内核对目标'} · ${active.landmark}</p>` : ''}</figure>`;
+      </div>${mark ? `<p class="coverage-landmark">${verified ? '已验收' : '框内核对目标'} · ${active.landmark}</p>` : ''}</figure>`;
   }
   function drawDetail() {
     const phase = phases.get(active.id);
@@ -140,30 +126,41 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       })
       : imagePanel({src:ortho,crop,label:'航片 B',effect:active.problem,position:'b'});
     detail.innerHTML = `<h3>${active.name}</h3><div class="coverage-pair">${before}${right}</div>
-      <p>教学航片样例 · 局部截图与模拟光照效果${active.sameView && phase>=2 ? '，补拍车流为模拟效果' : ''}</p>`;
+      <p class="coverage-caption">教学航片样例 · 局部截图与模拟光照效果${active.sameView && phase>=2 ? '，补拍车流为模拟效果' : ''}</p>`;
+    detail.append(fields);
     detail.hidden = false;
   }
-  function addSelect(label,options,value='') {
-    const wrapper = document.createElement('label');
-    wrapper.textContent = label;
+  function addQuestion(number,title,options,value,confirmed) {
+    const row = document.createElement('div');
+    row.className = 'coverage-question';
+    const label = document.createElement('label');
+    label.innerHTML = `<span aria-hidden="true">${number}</span>${title}`;
     const select = setChoiceOptions(document.createElement('select'),options,value);
+    label.htmlFor = select.id = 'coverage-choice-' + number;
     select.disabled = Boolean(value);
-    wrapper.append(select);
-    fields.append(wrapper);
+    row.append(label,select);
+    if (value) {
+      const badge = document.createElement('span');
+      badge.className = 'coverage-confirmed';
+      badge.textContent = '✓ ' + confirmed;
+      row.append(badge);
+    }
+    fields.append(row);
     return select;
   }
-  function addAction(label,action,secondary=false) {
+  function addAction(parent,label,action,secondary=false) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = secondary ? 'button secondary' : 'button';
     button.textContent = label;
     button.addEventListener('click',action);
-    fields.append(button);
+    parent.append(button);
     return button;
   }
 
   function renderCase() {
     fields.replaceChildren();
+    overview.hidden = !active;
     for (const button of mount.querySelectorAll('[data-coverage-case]')) {
       const id = button.dataset.coverageCase;
       button.setAttribute('aria-pressed',String(id===active?.id));
@@ -173,21 +170,25 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       }
     }
     if (!active) {
+      detail.hidden = true;
+      body.prepend(instructions);
       instructions.textContent = readOnly && !completed.size ? '此前已完成本步，可在总览中查看测区内的航片。'
         : '在航拍总览中点击一处「待核查」。可叠加第 5 步的图幅，区分漏飞与影像质量问题。';
       return;
     }
-    drawDetail();
     const phase = phases.get(active.id);
+    // Confirming the diagnosis leaves the same two photos on the tablet.
+    if (detail.hidden || phase!==1) drawDetail();
+    fields.append(instructions);
     if (readOnly && phase===0) {
       instructions.textContent = '查看本区航片。';
       return;
     }
     instructions.textContent = phase===0 ? '比较航片 A 和 B，判断影响本区的主要问题。' : '';
-    const diagnosis = addSelect('判断问题',diagnoses,phase>0 ? active.problem : '');
+    const diagnosis = addQuestion(1,'判断问题',diagnoses,phase>0 ? active.problem : '','已确认');
     diagnosis.dataset.coverageAnswer = '';
     if (phase===0) {
-      addAction('确认问题',() => {
+      addAction(diagnosis.parentElement,'确认问题',() => {
         if (!diagnosis.reportValidity()) return;
         if (diagnosis.value!==active.problem) {
           feedback.textContent = '请再比较两张航片。' + active.evidence;
@@ -203,30 +204,33 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
 
     feedback.textContent = '判断正确。' + active.evidence;
     fields.append(feedback);
-    const method = addSelect('补拍方式',methods,phase>=2 ? active.id : '');
+    const method = addQuestion(2,'补拍方式',methods,phase>=2 ? active.id : '','已补拍');
     method.dataset.coverageMethod = '';
     if (phase===1) {
       method.addEventListener('change',() => method.setCustomValidity(''));
-      const execute = addAction('执行补拍',() => {
+      const execute = addAction(method.parentElement,'执行补拍',() => {
         if (method.value && method.value!==active.id) method.setCustomValidity('这种方式无法解决本区的问题，请重新选择。');
         if (!method.reportValidity()) return;
         phases.set(active.id,2);
         renderCase();
         fields.querySelector('[data-confirm-review]').focus({preventScroll:true});
-        detail.scrollIntoView({block:'nearest'});
+        mount.scrollTop = 0;
       });
       execute.dataset.executeCapture = '';
     } else if (phase===2) {
+      const review = document.createElement('div');
+      review.className = 'coverage-review';
       const note = document.createElement('p');
       note.className = 'coverage-review-note';
-      note.textContent = '对照补拍前后的影像。确认右图黄色框内的' + active.landmark + '清晰可辨后，点击下方按钮。';
-      fields.append(note);
-      const confirmReview = addAction('确认验收',() => {
+      note.textContent = '对照补拍前后的影像，确认右图黄框内的' + active.landmark + '清晰可辨。';
+      review.append(note);
+      fields.append(review);
+      const confirmReview = addAction(review,'确认验收',() => {
         const id = active.id;
         phases.set(id,3);
         record(id);
         renderCase();
-        mount.querySelector('[data-coverage-case="' + id + '"]').focus({preventScroll:true});
+        overview.focus({preventScroll:true});
       });
       confirmReview.dataset.confirmReview = '';
     } else {
@@ -238,11 +242,17 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       fields.append(status);
     }
   }
+  overview.onclick = () => {
+    const previous=active.id;
+    active = undefined;
+    renderCase();
+    mount.querySelector('[data-coverage-case="'+previous+'"]').focus({preventScroll:true});
+  };
   mount.querySelectorAll('[data-coverage-case]').forEach(button => button.addEventListener('click',() => {
     active = cases.find(item=>item.id===button.dataset.coverageCase);
     feedback.textContent = '';
     renderCase();
-    detail.scrollIntoView({block:'nearest'});
+    mount.scrollTop = 0;
   }));
   renderCase();
 }

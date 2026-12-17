@@ -11,6 +11,7 @@ const cookie = 'city_ilab';
 const sessionSeconds = 7 * 24 * 3600;
 const fileLimit = 5 * 1024 * 1024;
 const staticFiles = new Set([
+  'station-board.js', 'station.js', 'station.css', 'instruments.css', 'station-motion.js', 'station-quiz.js', 'station-work.css',
   'report-data.js', 'report-editor.js', 'report-pdf.js', 'report.css', 'traffic-incident.js', 'flood-incident.js',
   'index.html', 'lab.js', 'lab.css', 'survey-work.js', 'survey-work.css', 'monitoring-work.js',
   'reconstruction-renderer.js', 'quality-work.js', 'registry-data.js', 'registry-scene.js', 'registry-work.js',
@@ -18,7 +19,7 @@ const staticFiles = new Set([
 ]);
 const fileTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.svg':'image/svg+xml',
   '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
@@ -154,7 +155,7 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
           break;
         }
         case '/api/ilab/submit':
-          await submit(student, attempt);
+          await submit(student, attempt, url.searchParams.get('revision'));
           break;
         case '/api/ilab/report':
           await uploadReport(student, attempt, url.searchParams.get('filename'), () => readBody(req, fileLimit));
