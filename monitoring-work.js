@@ -13,10 +13,6 @@ globalThis.monitoringWork=(()=>{
   function button(parent,label,fn){
     const b=el(parent,'button',label);b.type='button';b.onclick=fn;return b;
   }
-  function check(parent,label,checked=false){
-    const wrap=el(parent,'label',undefined,'obs-check'),input=el(wrap,'input');
-    input.type='checkbox';input.checked=checked;wrap.append(label);return input;
-  }
   function table(parent,headers,rows){
     const t=el(parent,'table',undefined,'obs-table'),tr=el(el(t,'thead'),'tr');
     headers.forEach(h=>el(tr,'th',h));
@@ -34,39 +30,39 @@ globalThis.monitoringWork=(()=>{
   }
   function inspectLocations(ui){
     const inventory=cityInspection;
-    const prompt=el(ui.main,'p','点击图中的地点标签，用鼠标框选出该地点照片中的物联网设备','inspection-prompt');
     const heading=el(ui.main,'div',undefined,'inspection-heading');
     el(heading,'h3','设备台账');
     const count=el(heading,'output');
-    const ledger=table(ui.main,['设备名称','安装位置'],[]);
+    const prompt=el(heading,'p','','inspection-prompt');
+    prompt.setAttribute('role','status');
+    const ledger=table(ui.main,['设备名称','安装位置','坐标 XYZ（m）'],[]);
     const body=ledger.tBodies[0];
     function refresh(selected,animate=false){
       const rows=inventory.rows(ui.completed);
-      prompt.hidden=rows.length===inventory.stations.length;
-      count.textContent=rows.length+' / '+inventory.stations.length;
+      const pending=inventory.stations.find(s=>!ui.completed.has('found-'+s.id));
+      count.textContent=rows.length+' / '+inventory.stations.length+' 台';
+      prompt.hidden=!pending;
+      if(pending)prompt.textContent=(rows.length?'接着':'先')+'点模型上的“'+pending.place+'”，在照片中拖框圈出'+pending.device.split(' ')[0]+'。';
       body.replaceChildren();
       if(!rows.length){
-        const empty=el(el(body,'tr'),'td','在现场照片中框选设备，点击“完成”后，这里将显示设备名称和安装位置。');
-        empty.colSpan=2;empty.className='inspection-empty';
+        const empty=el(el(body,'tr'),'td','框选正确后自动记录设备和坐标。每台 1 分，共 5 分。');
+        empty.colSpan=3;empty.className='inspection-empty';
       }
       for(const station of rows){
         const tr=el(body,'tr');
         tr.dataset.station=station.id;
-        if(animate){
-          tr.classList.add('inspection-refresh');
-          tr.style.animationDelay=(body.rows.length-1)*75+'ms';
-        }
+        if(animate && station.id===selected)tr.classList.add('inspection-refresh');
         tr.classList.toggle('inspection-current',station.id===selected);
         el(tr,'th',station.device).scope='row';
-        const pos=el(tr,'td',station.place+' · '+station.room);
-        el(pos,'small','XYZ ('+station.position.map(n=>n.toFixed(2)).join(', ')+') m');
+        el(tr,'td',station.place+' · '+station.room);
+        el(tr,'td',station.position.map(n=>n.toFixed(2)).join(', '));
       }
     }
     function inspect(station){
-      const d=modal(ui,station.place+' · 现场照片',false,'完成');
+      const d=modal(ui,station.place+' · 现场照片',false,'返回');
       d.classList.add('inspection-dialog');
       const name=station.device.split(' ')[0];
-      const hint=el(d.querySelector('h2'),'span','用鼠标在照片中框选出'+name+'。','inspection-instruction');
+      const hint=el(d.querySelector('h2'),'span','在照片中拖动，贴着轮廓框选'+name+'。','inspection-instruction');
       hint.setAttribute('role','status');
       const photo=el(d,'div',undefined,'inspection-photo');
       photo.tabIndex=0;photo.setAttribute('role','group');
@@ -90,10 +86,14 @@ globalThis.monitoringWork=(()=>{
         return box;
       }
       function finish(end){
-        identified=inventory.matchesSelection(station,draw(end));
+        const box=draw(end);
+        identified=inventory.matchesSelection(station,box);
         start=null;
         if(identified){
-          hint.textContent='识别成功！已获取该设备坐标';
+          ui.registerDevice(station,box);
+          refresh(station.id,true);
+          hint.textContent='识别正确，获得 1 分。';
+          d.querySelector('header button').textContent='完成';
           cursor.hidden=true;feedback.textContent='';
           d.querySelector('header button').focus({preventScroll:true});
         }else feedback.textContent='请贴近设备轮廓重新框选。';
@@ -128,10 +128,6 @@ globalThis.monitoringWork=(()=>{
       img.src='assets/inspection/'+station.id+'.jpg';
       d.addEventListener('close',()=>{
         if(!identified||ui.locked||!ui.main.isConnected)return;
-        ui.record('found-'+station.id,{persist:false});
-        ui.record('logged-'+station.id);
-        refresh(station.id,true);
-        ui.say('已登记 · '+station.device+' · '+station.place);
         requestAnimationFrame(()=>ui.map.querySelector('[data-device="device-'+station.id+'"]')?.focus({preventScroll:true}));
       },{once:true});
     }
@@ -147,7 +143,6 @@ globalThis.monitoringWork=(()=>{
       const known=ui.completed.has(key);
       if(!known&&!ui.locked)ui.record(key);
       refresh(station.id,!known);
-      ui.say((known?'已选中':'已登记')+' · '+station.device+' · '+station.place);
     });
   }
   function bindDevices(ui){
@@ -186,14 +181,17 @@ globalThis.monitoringWork=(()=>{
   }
   function stream(ui){
     const readings=ui.model.evidence(13);
-    const startLabel='开始接入数据',emptyTime='--：--：--';
+    const startLabel='接入设备数据',emptyTime='--：--：--';
     let connected=ui.completed.has('stream')||ui.done;
     let lastTime=connected?(ui.streamTime||ui.model.baseTime):emptyTime;
-    const start=button(ui.main,startLabel,receive);
+    const header=el(ui.main,'div',undefined,'receiver-header');
+    const heading=el(header,'h3','数据接收器');
+    const clock=el(heading,'span',lastTime);
+    const start=button(header,startLabel,receive);
+    start.className='stream-start';
+    start.toggleAttribute('data-connected',connected);
     start.disabled=ui.locked;
     const monitor=el(ui.main,'section');
-    const heading=el(monitor,'h3'),clock=el(heading,'span',lastTime);
-    heading.append(' · 数据流监控');
     const ledger=table(monitor,['地点和设备','实时数据'],[]);
     ledger.classList.add('stream-monitor');
     const values=readings.map(([label],i)=>{
@@ -221,6 +219,7 @@ globalThis.monitoringWork=(()=>{
     async function receive(){
       if(start.disabled)return;
       start.disabled=true;
+      start.removeAttribute('data-connected');
       const time=new Date().toTimeString().slice(0,8);
       clock.textContent=time;ui.say('');
       for(const value of values)value.textContent='--';
@@ -241,14 +240,16 @@ globalThis.monitoringWork=(()=>{
           beam.remove();clock.textContent=lastTime;
           values.forEach((v,i)=>{if(connected)showReading(i);else v.textContent='--';});
           ui.setOnlineCount(null);start.textContent=startLabel;start.disabled=false;
+          start.toggleAttribute('data-connected',connected);
           ui.say('未能定位设备图标，请待场景载入后重新接入。');
           return;
         }
       }
       beam.remove();ui.finishStream(time);ui.setOnlineCount(null);
       connected=true;lastTime=time;
+      start.setAttribute('data-connected','');
       start.textContent='接入完成（'+stations.length+'/'+stations.length+'）';
-      ui.say('设备均已在线，实施数据已更新。');
+      ui.say('设备均已在线，实时数据已更新。');
       setTimeout(()=>{start.textContent=startLabel;start.disabled=false;},1000);
 
       function transfer(i,id){
@@ -294,8 +295,10 @@ globalThis.monitoringWork=(()=>{
   function video(ui){
     const model=ui.model;
     const detected=()=>ui.completed.has('detect')||ui.done;
-    el(ui.main,'p','打开'+camera.place+'的'+camera.device+'。视频打开 1 秒后，系统自动检测车辆并将车牌号和实时车速写入观测表。');
-    button(ui.main,'打开'+camera.place+'摄像头',open);
+    el(ui.main,'p','打开'+camera.place+'的'+camera.device+'。系统自动检测车辆并将车牌号和实时车速写入观测表。');
+    const openCamera=button(ui.main,'打开'+camera.place+'摄像头',open);
+    openCamera.className='camera-start';
+    openCamera.toggleAttribute('data-opened',detected());
     const readings=table(ui.main,['观测时间 / 帧号','车牌号','实时车速'],model.vehicles.map(v=>[v.time+' · '+v.frame,'--','--']));
     function read(){
       if(!detected())return;
@@ -306,6 +309,7 @@ globalThis.monitoringWork=(()=>{
     }
     let request=0;
     function open(){
+      openCamera.setAttribute('data-opened','');
       const current=++request;
       ui.map.scrollIntoView({block:'nearest'});
       ui.focusStation(camera.id,'analysis',atTarget=>requestAnimationFrame(()=>{
@@ -347,173 +351,206 @@ globalThis.monitoringWork=(()=>{
     read();
   }
   function cleaning(ui){
-    const model=ui.model;
+    const {cases,read,grade}=cityAssessment.cleaning;
+    const {sampleReview,stationById,readingText}=ui.model;
     const panel=ui.main;
-    const dedup=check(panel,'去重与补缺 · 剔除异常值',ui.completed.has('clean'));
-    const align=check(panel,'时间戳对齐 · 秒级同步',ui.completed.has('align'));
-    dedup.disabled=align.disabled=ui.done||ui.locked;
-    el(panel,'small','按设备和记录编号去重，只用同一设备的有效温度补缺。视频帧在下一步提取特征。');
-    const columns=['采样时间','来源','观测值'];
-    const out=el(panel,'div',undefined,'obs-clean-rows');
-    const samples=table(out,columns,[]).tBodies[0];
-    const archive=el(panel,'section',undefined,'obs-exceptions');
-    el(archive,'h3','异常数据表');
-    const rejected=table(archive,['原始采样时间','来源','异常观测'],[]).tBodies[0];
-    let candidates=[],sequence=0,flight;
-
-    function fill(row,sample){
-      row.replaceChildren();
-      el(row,'td',sample.time);el(row,'td',model.stationById[sample.station].place);
-      el(row,'td',sample.field+' · '+model.readingText(sample));
-      row.dataset.time=sample.time;
-    }
-    function explain(row,entry){
-      row.className='obs-invalid';
-      row.cells[0].textContent=entry.original.time;
-      const action=entry.accepted?'已补为 '+model.readingText(entry.accepted):'已保留首条记录';
-      el(row.cells[2],'small',entry.reason+' · '+action);
-    }
-    function updateTimes(){
-      for(const row of samples.rows){
-        row.cells[0].textContent=align.checked?row.dataset.time.slice(0,8):row.dataset.time;
-        row.classList.toggle('obs-valid',align.checked&&ui.completed.has('clean'));
-      }
-    }
-    function status(){
-      ui.say(!ui.completed.has('clean')?'核对原始记录的温度、批次与采样时刻。':
-        '异常原始记录已移入异常数据表。'+(align.checked?'有效观测已按秒对齐。':''));
-    }
-    function draw(cleaned){
-      samples.replaceChildren();rejected.replaceChildren();archive.hidden=!cleaned;candidates=[];
-      for(const entry of model.sampleReview){
-        const sample=cleaned?entry.accepted:entry.original;
-        if(sample){
-          const row=el(samples,'tr');fill(row,sample);
-          if(!cleaned&&entry.reason)candidates.push({row,entry});
-        }
-        if(cleaned&&entry.reason){
-          const row=el(rejected,'tr');fill(row,entry.original);explain(row,entry);
-        }
-      }
-      updateTimes();status();
-    }
-    async function transfer(run){
-      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const scroll={block:'nearest',behavior:reduced?'instant':'smooth'};
-      const wait=ms=>new Promise(resolve=>setTimeout(resolve,reduced?0:ms));
-      const active=()=>sequence===run&&panel.isConnected;
-      for(const {row} of candidates)row.classList.add('obs-invalid');
-      ui.say('已标出 '+candidates.length+' 条异常记录，正在逐条移入异常数据表。');
-      for(const {row,entry} of candidates){
-        row.scrollIntoView(scroll);
-        await wait(1200);
-        if(!active())return;
-        archive.hidden=false;
-        archive.scrollIntoView(scroll);
-        await wait(650);
-        if(!active())return;
-
-        // Keep the source slot until the original row has landed in the lower table.
-        const from=row.getBoundingClientRect(),slot=row.cloneNode(true);
-        slot.style.visibility='hidden';row.replaceWith(slot);rejected.append(row);
-        const to=row.getBoundingClientRect();
-        if(!reduced){
-          flight=row.animate([
-            {transform:'translate('+(from.left-to.left)+'px,'+(from.top-to.top)+'px)'},
-            {transform:'translate(0,0)'}
-          ],{duration:1450,easing:'cubic-bezier(.42,0,.22,1)'});
-          await flight.finished.catch(()=>{});
-          if(!active())return;
-          flight=null;
-        }
-        explain(row,entry);
-        if(entry.accepted){
-          fill(slot,entry.accepted);slot.className='';slot.style.visibility='';
-          updateTimes();
-        }else slot.remove();
-      }
-      ui.record('clean');updateTimes();status();
-    }
-    dedup.onchange=()=>{
-      const run=++sequence;
-      flight?.cancel();flight=null;
-      if(dedup.checked)void transfer(run);
-      else{ui.record('clean',{selected:false});draw(false);}
+    panel.classList.add('cleaning-work');
+    const temp=sampleReview.find(entry=>entry.fillFrom);
+    const repeat=sampleReview.find(entry=>!entry.accepted);
+    const video=repeat.original;
+    const level=sampleReview.find(({original})=>original.field==='水尺读数').original;
+    const context={
+      temperature:{
+        source:stationById[temp.original.station].place+' · '+temp.original.time,
+        problem:'温度为 '+readingText(temp.original)+'，设备用 999 表示缺测。上次有效读数为 '+readingText(temp.fillFrom)+'。',
+        result:'补为 '+readingText(temp.accepted)+'，已标注为估算值。'},
+      duplicate:{
+        source:stationById[video.station].place+' · '+video.time,
+        problem:'摄像头连续上报了两条 '+video.value+' 记录，设备编号、帧号和拍摄时间都相同。',
+        result:'保留首条 '+video.value+'，已移除重复上报的副本。'},
+      time:{
+        source:'路口视频 '+video.time+'　水尺 '+level.time,
+        problem:'设备都已校时。要对比同一秒内的观测，怎样处理毫秒部分？',
+        result:'两条观测都归入 '+video.time.slice(0,8)+'，原时间已保留。'}
     };
-    align.onchange=()=>{
-      ui.record('align',{selected:align.checked});updateTimes();
-      if(!dedup.checked||ui.completed.has('clean'))status();
-    };
-    draw(dedup.checked);
+    const historical=ui.done&&!ui.cleaningAnswers;
+    let answers=historical?Object.fromEntries(cases.map(c=>[c.id,[c.correct]])):read(ui.cleaningAnswers);
+    const head=el(panel,'header',undefined,'cleaning-header');
+    const title=el(head,'div');
+    el(title,'h3','数据清洗与时间对齐');
+    const summary=el(title,'p');
+    const change=button(head,'查看观测表',()=>{
+      sheet.hidden=!sheet.hidden;
+      operations.hidden=!sheet.hidden;
+      change.textContent=sheet.hidden?'查看观测表':'返回处理';
+      if(!sheet.hidden)showPage(0);
+    });
+    const operations=el(panel,'div',undefined,'cleaning-operations');
+    const sheet=el(panel,'div',undefined,'cleaning-sheet');
+    sheet.hidden=true;
+    const entries=table(sheet,['原始采样时间','来源','原始记录','处理结果'],[]).tBodies[0];
+    const pages=el(sheet,'div',undefined,'cleaning-pages');
+    let page=0;
+    const prev=button(pages,'上一页',()=>showPage(page-1));
+    const counter=el(pages,'output');
+    const next=button(pages,'下一页',()=>showPage(page+1));
+    function showPage(index){
+      const size=matchMedia('(max-height:500px)').matches?3:6;
+      const count=Math.ceil(sampleReview.length/size);
+      page=Math.max(0,Math.min(index,count-1));
+      prev.disabled=page===0;next.disabled=page===count-1;
+      counter.textContent=(page+1)+' / '+count;
+      const [fill,remove,sync]=grade(answers).items;
+      entries.replaceChildren();
+      for(const {original,accepted,reason,fillFrom} of sampleReview.slice(page*size,(page+1)*size)){
+        const row=el(entries,'tr');
+        el(row,'td',original.time);
+        el(row,'td',stationById[original.station].place);
+        el(row,'td',original.field+' · '+readingText(original));
+        const status=el(row,'td');
+        if(reason && !(fillFrom?fill:remove).complete){
+          row.className='obs-invalid';status.textContent=reason;continue;
+        }
+        if (!accepted)status.textContent='已去除副本';
+        else status.textContent=(sync.complete?accepted.time.slice(0,8)+' · ':'')+
+          (fillFrom?readingText(accepted)+'（估算）':'保留原值');
+        if(reason || sync.complete)row.className='obs-valid';
+      }
+    }
+    const rows=cases.map(({id,name,options,hint,correct},index)=>{
+      const row=el(operations,'div',undefined,'cleaning-item');
+      row.dataset.issue=id;
+      const record=el(row,'div');
+      const label=el(record,'label');
+      label.htmlFor='cleaning-'+id;
+      el(label,'span','0'+(index+1));label.append(name);
+      const data=context[id];
+      el(record,'small',data.source);
+      el(record,'p',data.problem);
+      const action=el(row,'div',undefined,'cleaning-action');
+      const select=el(action,'select');
+      select.id=label.htmlFor;
+      select.required=true;
+      select.add(new Option('请选择',''));
+      for(const [key,text] of options)select.add(new Option(text,key));
+      const apply=button(action,'确认处理',()=>{
+        if(!select.value||select.disabled||apply.disabled)return;
+        answers=read({[id]:[select.value]},answers);
+        ui.saveCleaning(answers);
+        update();
+        if(select.disabled)(operations.querySelector('select:enabled')||ui.body.parentElement.querySelector('#apply'))?.focus({preventScroll:true});
+        else select.focus({preventScroll:true});
+      });
+      const feedback=el(action,'p');
+      feedback.setAttribute('role','status');
+      feedback.id=select.id+'-feedback';
+      select.setAttribute('aria-describedby',feedback.id);
+      select.onchange=()=>{
+        apply.disabled=!select.value;
+        if(!answers[id])feedback.textContent=select.value?'核对处理方式后，点击“确认处理”。':'';
+      };
+      return item=>{
+        select.disabled=item.complete || ui.locked || ui.done;
+        row.dataset.state=item.complete?'complete':item.first?'retry':'pending';
+        if(item.complete){
+          select.value=correct;
+          apply.disabled=true;
+          apply.textContent=historical?'已处理':'✓ '+item.score+' / 5 分';
+          feedback.textContent=data.result;
+        }else{
+          if(!select.value && item.first)select.value=item.first;
+          apply.disabled=select.disabled||!select.value;
+          if(item.first)feedback.textContent='请重选。'+hint;
+        }
+      };
+    });
+    function update(){
+      const result=grade(answers);
+      const left=result.items.filter(item=>!item.complete).length;
+      rows.forEach((refresh,i)=>refresh(result.items[i]));
+      summary.textContent=sampleReview.length+' 条原始记录　·　'+(left?'还有 '+left+' 项待处理':'已生成 '+ui.model.clean(true,true).length+' 条有效记录')+
+        (historical?'':'　·　'+result.score+' / 15 分');
+      ui.say(left?'逐项选择处理方式并确认。每项首次判断正确得 1 分，处理完成得 4 分。':'原始记录已保留，可在观测表查看处理前后的变化。');
+    }
+    update();
   }
   function fusion(ui){
     const model=ui.model,work=el(ui.main,'div',undefined,'fusion-work');
-    const ready=()=>ui.done||ui.completed.has('packages');
-    const intake=el(work,'section'),head=el(intake,'div',undefined,'fusion-heading');
-    el(head,'h3','汇入数据来源');
+    ui.main.querySelector('.obs-status').classList.add('visually-hidden');
+    if(ui.done||ui.completed.has('packages'))return showRecords();
+    const icons={
+      space:'M12 2 2 7l10 5 10-5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+      readings:'M2 12h5l3-9 4 18 3-9h5',
+      video:'M3 5h13v14H3zM16 10l6-3v10l-6-3M6 9h3',
+    };
+    const intake=el(work,'section',undefined,'fusion-intake');
+    const head=el(intake,'div',undefined,'fusion-heading');
+    el(head,'h3','融合记录本');
     const count=el(head,'span');
+    const sources=el(intake,'div',undefined,'fusion-sources');
     const imports=new Map();
     for(const source of model.fusionSources){
-      const row=el(intake,'div',undefined,'fusion-source'),label=el(row,'div');
-      el(label,'strong',source.name);el(label,'small',source.origin+' · '+source.summary);
+      const row=el(sources,'div',undefined,'fusion-source');
+      const icon=el(row,'span',undefined,'fusion-icon');
+      icon.innerHTML=`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[source.id]}"/></svg>`;
+      const label=el(row,'div');
+      el(label,'strong',source.name);el(label,'small',source.origin);
+      el(row,'span',source.summary,'fusion-summary');
       const add=button(row,'汇入',()=>{
-        ui.logFusion(source.id);updateIntake();drawHistory();
-        ui.say('已汇入'+source.name+'。');
+        ui.logFusion(source.id);updateIntake();
+        ui.say('已汇入'+source.name+'。'+count.textContent);
         ([...imports.values()].find(b=>!b.disabled)||merge).focus();
       });
-      add.setAttribute('aria-label','汇入'+source.name);
       imports.set(source.id,add);
     }
     const merge=button(intake,'按地点和时间融合',()=>{
-      ui.logFusion('packages');updateIntake();drawHistory();showRecords();
-      resultsTitle.focus();ui.say('融合完成，可以按地点和采样时刻追溯记录。');
+      ui.logFusion('packages');
+      if(!ui.completed.has('packages'))return;
+      intake.remove();
+      showRecords().focus({preventScroll:true});
+      ui.say('融合完成，请选择观测地点和采样时刻。');
     });
     merge.className='fusion-merge';
-    const history=el(work,'details',undefined,'fusion-history');
-    history.open=!ready();
-    el(history,'summary','本步操作日记');
-    const historyList=el(history,'ol');
-    function drawHistory(){
-      const journal=ui.fusionJournal();
-      history.hidden=!journal.length;
-      historyList.replaceChildren();
-      for(const entry of journal){
-        const source=model.fusionSources.find(s=>s.id===entry.action);
-        const li=el(historyList,'li');
-        const stamp=el(li,'time',new Date(entry.at).toLocaleTimeString('zh-CN',{hour12:false}));
-        stamp.dateTime=new Date(entry.at).toISOString();stamp.title=new Date(entry.at).toLocaleString('zh-CN');
-        li.append(source?'汇入'+source.name:entry.action==='refresh'?'随重新接入更新融合记录':'按地点和采样时刻完成融合');
-        if(entry.action==='refresh')li.append('（接入时间 '+entry.batchTime+'）');
-      }
-    }
     function updateIntake(){
       const journal=ui.fusionJournal();
       let added=0;
-      for(const [id,b] of imports){
-        const present=ready()||journal.some(entry=>entry.action===id);
+      for(const source of model.fusionSources){
+        const b=imports.get(source.id),present=journal.some(entry=>entry.action===source.id);
         if(present)added++;
-        b.textContent=present?'已汇入':'汇入';b.disabled=present||ui.locked;
+        b.textContent=present?'✓ 已汇入':'汇入';b.disabled=present||ui.locked;
+        b.setAttribute('aria-label',(present?'已汇入':'汇入')+source.name);
+        b.parentElement.classList.toggle('imported',present);
       }
-      count.textContent=added+' / '+imports.size;
-      merge.disabled=ready()||ui.locked||added!==imports.size;
-      intake.hidden=ready();
+      count.textContent='已汇入 '+added+' / '+imports.size+' 组数据';
+      merge.disabled=ui.locked||added!==imports.size;
     }
-    let resultsTitle;
+    updateIntake();
+
     function showRecords(){
       const records=model.fusionRecords(),panel=el(work,'section',undefined,'fusion-results');
-      const heading=el(panel,'div',undefined,'fusion-heading');
-      resultsTitle=el(heading,'h3','融合记录');resultsTitle.tabIndex=-1;
+      const left=el(panel,'div'),right=el(panel,'div');
+      const heading=el(left,'div',undefined,'fusion-heading');
+      el(heading,'h3','融合记录');
       el(heading,'span',stations.length+' 处地点 · '+records.length+' 条记录');
-      const selectors=el(panel,'div',undefined,'fusion-filters');
+      const selectors=el(left,'div',undefined,'fusion-filters');
       const place=appendChoice(selectors,'观测地点',stations.map(s=>[s.id,s.place]));
       const time=appendChoice(selectors,'采样时刻',model.windows.map(t=>[t,t]));
-      place.value=ui.focusedStation()||camera.id;time.value=model.windows[0];
-      const card=el(panel,'dl',undefined,'fusion-card');
-      el(panel,'h3','来源日记');
-      const diary=el(panel,'ol',undefined,'fusion-diary');
+      const card=el(left,'dl',undefined,'fusion-card');
+      const diaryHead=el(right,'div',undefined,'fusion-heading');
+      el(diaryHead,'h3','来源日记');
+      const prompt=el(right,'p',undefined,'fusion-empty');
+      const diary=el(right,'ol',undefined,'fusion-diary');
       function display(){
         const r=records.find(r=>r.station===place.value&&r.time===time.value);
         card.replaceChildren();diary.replaceChildren();
+        card.hidden=diary.hidden=!r;prompt.hidden=Boolean(r);
+        if(!r){
+          const missing=[!place.value&&'观测地点',!time.value&&'采样时刻'].filter(Boolean);
+          prompt.textContent=missing.length?'请选择'+missing.join('和')+'，查看数据来源。':'该地点在这一时刻没有观测记录。';
+          ui.say(prompt.textContent);
+          return;
+        }
+        ui.say(r.object+' '+r.time+' 的融合记录和来源日记已更新。');
         function field(label,value){
           el(card,'dt',label);el(card,'dd',value);
         }
@@ -528,16 +565,14 @@ globalThis.monitoringWork=(()=>{
           el(item,'strong',entry.title);el(item,'p',entry.detail);
         }
       }
-      place.onchange=()=>{display();ui.focusStation(place.value,'locate');};
+      place.onchange=()=>{display();if(place.value)ui.focusStation(place.value,'locate');};
       time.onchange=display;
       ui.pick(id=>{
         if(id.startsWith('sensor-')&&model.stationById[id.slice(7)]){place.value=id.slice(7);display();}
       });
       display();
-      history.open=false;work.append(history);
+      return place;
     }
-    updateIntake();drawHistory();
-    if(ready())showRecords();
   }
   function fire(ui){
     const {model,main}=ui;
@@ -552,7 +587,7 @@ globalThis.monitoringWork=(()=>{
     inspect.className='fire-action';
     const detail=el(main,'section',undefined,'fire-detail');
     detail.hidden=true;
-    const heading=el(detail,'h3',fireSite.place+' · 最近 5 分钟');
+    const heading=el(detail,'h3','火警记录 · '+fireSite.place+' · 最近 5 分钟');
     heading.tabIndex=-1;
     el(detail,'small',fireSite.device+' · '+fireSite.room+' · 每分钟采样一次');
     const t=table(detail,['采样时刻','温度','烟雾指数'],model.fireReadings.map(r=>[r.time,r.temperature+' ℃',r.smokeIndex]));
@@ -600,45 +635,82 @@ globalThis.monitoringWork=(()=>{
   function traffic(ui){
     const {model,main}=ui;
     const folder='assets/monitoring/';
-    const inspect=button(main,'公园东南路口出现交通拥堵，查看详情',()=>{
+    const inspect=button(main,'公园东南路口疑似拥堵，查看详情',()=>{
       ui.saveTrafficCase({stage:'detail'});
       ui.focusStation(camera.id,'locate');
       sync();review.focus({preventScroll:true});
     });
     inspect.className='fire-action';
     const detail=el(main,'section',undefined,'traffic-detail');
-    el(detail,'h3',camera.place+' · '+camera.device);
-    const review=button(detail,'调取摄像头近5分钟画面',()=>{
-      ui.saveTrafficCase({stage:'replay'});
+    const snapshotPanel=el(detail,'div',undefined,'traffic-alert incident-review');
+    const lanes=model.stoppedLanes;
+    const rows=lanes[0].vehicles.map((_,i)=>lanes.flatMap(({vehicles})=>[vehicles[i].plate,vehicles[i].speed]));
+    const snapshot=table(snapshotPanel,lanes.flatMap(()=>['模拟车牌','车速']),rows);
+    const caption=snapshot.createCaption();
+    el(caption,'strong',camera.place+' · '+camera.device);
+    el(caption,'span','瞬时车速（km/h）');
+    const reason=el(snapshotPanel,'div',undefined,'incident-reason');
+    el(reason,'h3','疑似拥堵');
+    const stopped=lanes.flatMap(lane=>lane.vehicles).filter(car=>car.speed===0).length;
+    el(reason,'p',lanes.length+' 条车道上有 '+stopped+' 辆车同时停车排队，车流可能受阻。等红灯也会出现这种情况，请回看录像，核实车队是否持续滞留。');
+    let viewing=!ui.trafficCase()?.dispatchedAt;
+    function playRecording(){
+      if(ui.trafficCase()?.stage==='detail')ui.saveTrafficCase({stage:'replay'});
+      viewing=true;
       sync();
       video.focus({preventScroll:true});
       video.play().catch(()=>{});
-    });
+    }
+    const review=button(reason,'调取摄像头近5分钟画面',playRecording);
     review.className='stream-preview';
-    const footage=el(detail,'section');
-    el(footage,'small',model.atMinute(-3)+' — '+model.atMinute(2)+' · 近五分钟事故片段（仿真回放）');
-    const video=el(footage,'video',undefined,'stream-footage');
+    const replayButton=button(detail,'回看事故画面',playRecording);
+    replayButton.className='stream-preview';
+    // Reuse the tablet viewport. The map keeps its camera for dispatch.
+    const footage=el(ui.map,'section',undefined,'traffic-footage');
+    const header=el(footage,'header');
+    el(header,'strong',camera.place+' · '+camera.device);
+    el(header,'span',model.atMinute(-3)+' — '+model.atMinute(2)+'　仿真回放');
+    const media=el(footage,'div',undefined,'traffic-media');
+    const video=el(media,'video',undefined,'stream-footage');
     video.controls=true;video.muted=true;video.playsInline=true;
     video.setAttribute('aria-label','红色直行车闯红灯，与侧向驶入的蓝色转弯车碰撞');
-    const evidence=el(footage,'section');
-    el(evidence,'h3','事故车辆抓拍');
-    const photos=el(evidence,'div',undefined,'collision-photos');
+    const photos=el(media,'div',undefined,'collision-photos');
     for(const car of model.collisionVehicles){
-      const card=el(photos,'figure'),img=el(card,'img');
+      const card=el(photos,'figure');
+      const zoom=button(card,'',()=>{
+        const dialog=modal(ui,car.plate+' · '+car.maneuver);
+        dialog.classList.add('collision-zoom');
+        dialog.append(img.cloneNode());
+      });
+      zoom.setAttribute('aria-label','放大'+car.plate+'的事故抓拍');
+      const img=el(zoom,'img');
       img.src=folder+car.photo;img.alt=car.maneuver+'的事故前监控抓拍';
       const caption=el(card,'figcaption');
       el(caption,'strong',car.plate);
-      el(caption,'span',car.maneuver+' · 平均 '+car.meanSpeed.toFixed(1)+' km/h');
+      el(caption,'span',car.maneuver+' · '+car.meanSpeed.toFixed(1)+' km/h');
     }
-    el(evidence,'small','单车均速按碰撞前 4 秒的轨迹计算。');
-    const speeds=model.speedWindows().map(r=>r.speed);
-    el(evidence,'p','路口最近三个时间窗为 '+speeds.join('、')+' km/h，平均 '+model.judge('C',speeds).value+' km/h，低于教学拥堵阈值 30 km/h。');
-    const send=button(evidence,'联系交警并发送详情',()=>{
+    const note=el(footage,'small','事故车辆抓拍 · 单车均速按碰撞前 4 秒的轨迹计算。点击抓拍可放大。');
+    const pending=el(detail,'p','请回看路口事故片段，核对碰撞前的车辆轨迹。');
+    const evidence=el(detail,'div',undefined,'traffic-speeds');
+    const windows=model.speedWindows(),mean=model.judge('C',windows.map(r=>r.speed));
+    function speed(label,value){
+      const observation=el(evidence,'div');
+      el(observation,'small',label);
+      el(observation,'strong',value);
+    }
+    for(const row of windows)speed(row.time,row.speed+' km/h');
+    speed('三时段均速',mean.value+' km/h');
+    speed('教学阈值 30 km/h',mean.status);
+    const send=button(detail,'联系交警并发送详情',()=>{
       if(send.disabled)return;
+      viewing=false;
       ui.saveTrafficCase({stage:'evidence',dispatchedAt:Date.now()});
-      sync();ui.map.scrollIntoView({block:'nearest'});
+      sync();replayButton.focus({preventScroll:true});
     });
     send.className='fire-action';
+    const back=button(detail,'返回路口',()=>{
+      viewing=false;sync();replayButton.focus({preventScroll:true});
+    });
     const status=el(ui.map,'output',undefined,'fire-dispatch-status');
     status.setAttribute('aria-live','polite');
     function revealEvidence(){
@@ -660,15 +732,21 @@ globalThis.monitoringWork=(()=>{
       inspect.hidden=Boolean(incident);
       inspect.disabled=Boolean(incident)||ui.locked||ui.done;
       detail.hidden=!incident;
-      footage.hidden=!incident||incident.stage==='detail';
-      review.hidden=!footage.hidden;
-      evidence.hidden=incident?.stage!=='evidence';
-      if(!footage.hidden&&!ui.completed.has('windows'))ui.record('windows');
-      if(!evidence.hidden&&!ui.completed.has('average'))ui.record('average');
-      if(!footage.hidden&&!video.hasAttribute('src'))video.src=folder+'junction-east-collision.mp4';
+      const replay=incident?.stage==='replay',identified=incident?.stage==='evidence';
+      footage.hidden=!viewing||!(replay||identified);
+      snapshotPanel.hidden=replay||identified;
+      replayButton.hidden=!identified||!footage.hidden;
+      pending.hidden=!replay;
+      photos.hidden=note.hidden=evidence.hidden=!identified;
+      send.hidden=!identified||Boolean(incident?.dispatchedAt);
+      back.hidden=footage.hidden||!incident?.dispatchedAt;
+      if(replay||identified)ui.record('windows');
+      if(identified)ui.record('average');
+      if(footage.hidden)video.pause();
+      else if(!video.hasAttribute('src'))video.src=folder+'junction-east-collision.mp4';
       const state=incident?.dispatchedAt?model.trafficResponse(Date.now()-incident.dispatchedAt):null;
       ui.showTrafficPhase(state?.id||(incident?'detail':'alert'));
-      status.hidden=!state?.label;status.textContent=state?.label||'';
+      status.hidden=!footage.hidden||!state?.label;status.textContent=state?.label||'';
       send.disabled=Boolean(state)||ui.locked||ui.done;
       if(state?.id==='finished'){
         if(!ui.completed.has('congestion'))ui.record('congestion');
@@ -685,40 +763,54 @@ globalThis.monitoringWork=(()=>{
       return node;
     }
     const readings=model.floodReadings;
-    const chart=svg('svg',{viewBox:'0 0 384 208',class:'gauge-chart',role:'img'});
-    chart.setAttribute('aria-label','河道西岸水位曲线，岸面刻度 '+model.bankGround+' 厘米。'+
+    const chart=svg('svg',{class:'gauge-chart',role:'img'});
+    chart.setAttribute('aria-label',bank.place+'水位过程线，每 10 分钟采样，岸面刻度 '+model.bankGround+' 厘米。'+
       readings.map(r=>r.time+'，'+r.level+' 厘米').join('。'));
     parent.append(chart);
-    const x=i=>43+77*i,y=value=>155-(value-90)*2.8;
-    chart.append(svg('text',{x:8,y:18},'水位（cm）'));
+    // Percentage positions let the plot resize without shrinking the labels on phones.
+    const x=i=>(16+76*i/(readings.length-1))+'%',y=value=>(80-(value-90)*1.45)+'%';
+    chart.append(svg('text',{x:8,y:'1.25em'},'水位（cm）'));
     for(const level of [90,100,110,120,130]){
       const baseline=level===model.bankGround;
-      chart.append(svg('line',{x1:40,x2:360,y1:y(level),y2:y(level),class:baseline?'gauge-threshold':'gauge-grid'}),
-        svg('text',{x:32,y:y(level)+4,'text-anchor':'end'},level));
+      chart.append(svg('line',{x1:'13%',x2:'95%',y1:y(level),y2:y(level),class:baseline?'gauge-threshold':'gauge-grid'}),
+        svg('text',{x:'13%',dx:-5,y:y(level),dy:4,'text-anchor':'end'},level));
     }
-    chart.append(svg('text',{x:358,y:y(model.bankGround)-6,'text-anchor':'end',class:'gauge-threshold-label'},'岸面 100 cm'));
-    chart.append(svg('polyline',{points:readings.map((r,i)=>x(i)+','+y(r.level)).join(' '),class:'gauge-trend'}));
+    chart.append(svg('text',{x:x(readings.length-1),y:y(model.bankGround),dy:-6,'text-anchor':'end',class:'gauge-threshold-label'},'岸面 '+model.bankGround+' cm'));
+    readings.forEach((r,i)=>{
+      if(i)chart.append(svg('line',{x1:x(i-1),x2:x(i),y1:y(readings[i-1].level),y2:y(r.level),class:'gauge-trend'}));
+    });
     readings.forEach((r,i)=>{
       chart.append(svg('circle',{cx:x(i),cy:y(r.level),r:4,class:'gauge-point'}),
-        svg('text',{x:x(i),y:y(r.level)-9,'text-anchor':'middle',class:'gauge-value'},r.level),
-        svg('text',{x:x(i),y:178,'text-anchor':'middle'},r.time.slice(0,5)));
+        svg('text',{x:x(i),y:y(r.level),dy:-9,'text-anchor':'middle',class:'gauge-value'},r.level),
+        svg('text',{x:x(i),y:'94%','text-anchor':'middle'},r.time.slice(0,5)));
     });
-    chart.append(svg('text',{x:195,y:199,'text-anchor':'middle'},'时间（每 10 分钟）'));
   }
   function flood(ui){
+    const {model}=ui;
     const inspect=button(ui.main,'河道西岸水位异常，查看详情',()=>{
       ui.record('gauge');ui.focusStation(bank.id,'locate');sync();heading.focus({preventScroll:true});
     });
     inspect.className='fire-action';
-    const detail=el(ui.main,'section',undefined,'flood-detail');
-    const heading=el(detail,'h3',bank.place+' · 水位过程线');heading.tabIndex=-1;
-    el(detail,'small',bank.device+' · '+bank.room);
-    gaugeChart(detail,ui.model);
-    const send=button(detail,'通知道路部门应急响应',()=>{
+    const detail=el(ui.main,'div',undefined,'flood-detail incident-review');
+    const figure=el(detail,'figure');
+    const caption=el(figure,'figcaption');
+    const heading=el(caption,'strong',bank.place+' · 水位过程线');heading.tabIndex=-1;
+    el(caption,'small',bank.device+' · '+bank.room);
+    gaugeChart(figure,model);
+    const reason=el(detail,'div',undefined,'incident-reason');
+    el(reason,'h3','道路积水风险');
+    const {floodReadings,bankGround}=model;
+    const aboveBankCount=floodReadings.length-1-floodReadings.findLastIndex(r=>r.level<=bankGround);
+    const explanation=el(reason,'p','水位40分钟内从 '+floodReadings[0].level+'\u00a0cm 升至 ');
+    el(explanation,'strong',floodReadings.at(-1).level+' cm');
+    explanation.append('，连续 '+aboveBankCount+' 次超过岸面刻度（'+bankGround+'\u00a0cm）。河水可能漫上西岸低洼步道，影响通行。');
+    const send=button(reason,'通知道路部门应急响应',()=>{
       if(send.disabled)return;
       ui.dispatchFlood();sync();ui.map.scrollIntoView({block:'nearest'});
     });
     send.className='fire-action';
+    const save=ui.body.parentElement.querySelector('#apply');
+    if(save)reason.append(save);
     const status=el(ui.map,'output',undefined,'fire-dispatch-status');
     status.setAttribute('aria-live','polite');
     function sync(){
@@ -726,13 +818,16 @@ globalThis.monitoringWork=(()=>{
       const start=ui.floodDispatchTime();
       const reviewed=ui.completed.has('gauge')||Boolean(start);
       inspect.hidden=reviewed;detail.hidden=!reviewed;
-      const state=start?ui.model.floodResponse(Date.now()-start):null;
+      inspect.disabled=reviewed||ui.locked||ui.done;
+      const state=start?model.floodResponse(Date.now()-start):null;
       ui.showFloodPhase(state?.id||(reviewed?'detail':'alert'));
       send.disabled=Boolean(start)||ui.locked||ui.done;
+      if(start)send.textContent='已通知道路部门';
       status.hidden=!state?.label;status.textContent=state?.label||'';
       if(start&&!ui.completed.has('dispatch'))ui.record('dispatch');
       if(state?.id==='finished'){
         if(!ui.completed.has('cordon'))ui.record('cordon');
+        send.hidden=Boolean(save&&!save.disabled);
       }else if(state)setTimeout(sync,state.remaining+1);
     }
     sync();

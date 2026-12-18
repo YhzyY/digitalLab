@@ -2,7 +2,7 @@
 
 // The planning sheet and rover locator share the station's original print.
 // Crop it to the approved extent, keeping a single metre-to-paper transform.
-function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,savePoints,finish}) {
+function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,saved,savePoints,finish}) {
   const {surveyKinds,surveyLimit,surveyPointsInBounds,surveyRows,controlsCanLocate} = cityExperiment;
   const {extent,surveySurface}=citySurveyMap;
   const width=bounds.maxX-bounds.minX, depth=bounds.maxZ-bounds.minZ;
@@ -11,9 +11,11 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
   const count=kind=>points.filter(p=>p.kind===kind).length;
   const measured=()=>points.filter(p=>p.rtk).length;
   const complete=()=>points.length===total && measured()===total;
-  let mode='', cursor, field;
+  const nextKind=()=>Object.keys(surveyKinds).find(kind=>count(kind)<surveyLimit)||'';
+  let mode=done||locked?'':nextKind(), cursor, field;
   mount.innerHTML=`<div class="pin-sheet">
     <canvas tabindex="0" aria-label="测区布点图。选择点位类型后，点击图纸，或用方向键移动并按回车插针。"></canvas>
+    <svg class="control-net" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline/></svg>
     <div class="pin-layer"></div><i class="survey-keyboard-cursor" hidden></i>
   </div>`;
   const sheet=mount.querySelector('.pin-sheet'), canvas=sheet.querySelector('canvas');
@@ -29,12 +31,16 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
       <button type="button" class="button secondary" data-undo-pin>撤回上一针</button>
       <button type="button" class="button" data-field-measure>派出外业人员</button>
     </div>
-    <p class="field-survey-status" role="status"></p>
     <div class="field-measure-result"></div>`;
   const controls=body.querySelector('.field-survey-actions');
   const dispatch=body.querySelector('[data-field-measure]');
   const undo=body.querySelector('[data-undo-pin]');
-  const status=body.querySelector('.field-survey-status');
+  const status=document.createElement('div');
+  status.className='field-survey-status';
+  status.setAttribute('role','status');
+  status.id='pin-instruction';
+  mount.before(status);
+  canvas.setAttribute('aria-describedby',status.id);
   const output=body.querySelector('.field-measure-result');
   const screen=p=>[(p.x-bounds.minX)/width,(p.z-bounds.minZ)/depth];
   function position(node,point) {
@@ -44,9 +50,9 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
   }
   function warn(message) {
     status.classList.add('pin-warning');
-    status.textContent=message;
+    status.lastChild.textContent=message;
   }
-  function refresh(message,newPin=false) {
+  function refresh(newPin=false) {
     status.classList.remove('pin-warning');
     const all=points.length===total, reviewed=done||complete();
     const rows=surveyRows(points);
@@ -63,6 +69,9 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
       if(pin.textContent!==name.at(-1))pin.textContent=name.at(-1);
       pin.setAttribute('aria-label',name+(points[i].rtk?'，已测':''));
     });
+    const anchors=points.filter(p=>p.kind==='control').map(p=>screen(p).map(v=>100*v).join(','));
+    if(anchors.length===3)anchors.push(anchors[0]);
+    sheet.querySelector('polyline').setAttribute('points',anchors.join(' '));
     sheet.dataset.mode=mode;
     controls.hidden=reviewed||locked;
     for (const kind of Object.keys(surveyKinds)) {
@@ -74,11 +83,26 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
     undo.disabled=!points.some(p=>!p.rtk);
     dispatch.disabled=!all;
     dispatch.textContent=measured()?'接收外业组记录':'派出外业人员';
-    status.textContent=message || (all
-      ? measured()?'保留已测点位，剩余点位由外业组模拟测量。':'六个点位已布设。请实操测量第一针，其余五点由外业组模拟测量。'
-      :'先选点位类型，再在图上插针。控制点用于平差，检查点用于独立检验。');
-    if (!reviewed) return;
-    status.textContent=all?'红针为控制点，蓝针为检查点。坐标采用测区局部坐标系，单位为米。':'本次记录沿用早期测量成果。';
+    dispatch.hidden=!all;
+    if (!reviewed && !locked) {
+      const control=mode==='control';
+      const guidance=control?[
+        '红针已取好。点击测区边缘的开阔地面，避开楼顶和水面。',
+        '在远离第一针的另一侧点击落针，让控制范围尽量大。',
+        '避开两枚红针的连线，点出第三个角，围成大三角形。'
+      ]:[
+        '已换蓝针。请在红针以外的开阔位置点一下，作为独立检查点。',
+        '换到测区另一侧，在还没有检查点的地方点击落针。',
+        '再找一处空白区域点击落针，让蓝针分散覆盖测区。'
+      ];
+      const title=all?'布点完成':`布设${surveyKinds[mode]} ${count(mode)+1} / ${surveyLimit}`;
+      status.dataset.kind=mode;
+      status.innerHTML='<strong>'+title+'</strong><span></span>';
+      status.lastChild.textContent=all ? measured()?'保留已测点位，接收外业组的其余记录。':
+        '红、蓝针各 3 枚。确认分布后，点击“派出外业人员”实测第一针。':guidance[count(mode)];
+      return;
+    }
+    status.textContent=all?'红针为控制点，蓝针为检查点。项目局部坐标，单位为米。':'本次记录沿用早期测量成果。';
     if (!all) return;
     output.innerHTML=`<table class="field-record">
       <caption>外业测量记录表${complete()?' · GNSS RTK 固定解':''}</caption>
@@ -91,8 +115,12 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
       submit.type='button';
       submit.className='button';
       submit.dataset.saveSurvey='';
-      submit.textContent='保存测量记录';
-      submit.onclick=()=>{if(complete() && body.isConnected)finish();};
+      submit.textContent=saved?'继续外业复盘':'保存测量记录';
+      submit.onclick=()=>{
+        if (!complete() || !body.isConnected) return;
+        submit.textContent='继续外业复盘';
+        finish();
+      };
       output.append(submit);
     }
   }
@@ -111,14 +139,13 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
     }
     points=next;
     savePoints(points);
-    const label=surveyKinds[mode]+count(mode);
-    if(count(mode)===surveyLimit)mode='';
-    refresh(points.length===total?'':label+'已标记。'+(mode?'继续布设'+surveyKinds[mode]+'。':'请选择另一类点位。'),true);
+    if(count(mode)===surveyLimit)mode=nextKind();
+    refresh(true);
   }
   for(const button of controls.querySelectorAll('[data-place]')){
     button.onclick=()=>{
       mode=button.dataset.place;
-      refresh('在图纸上选择'+surveyKinds[mode]+(count(mode)+1)+'的位置，尽量分散布点。');
+      refresh();
       canvas.focus({preventScroll:true});
     };
   }
@@ -148,7 +175,7 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
     layer.children[index].remove();
     points=points.filter((_,i)=>i!==index);
     savePoints(points);
-    refresh('已撤针，可重新布设'+surveyKinds[mode]+'。');
+    refresh();
   };
   function returnToDesk() {
     if(!field)return;
@@ -191,10 +218,11 @@ function mountFieldSurvey({root,mount,body,plan,goal,bounds,points,done,locked,s
 // The pole, bubble and reference station are the controls. The inset locates
 // the active point on the same sheet, independently of the instrument view.
 function runRover(field,{points,canvas,screen,goal,returnToDesk,record}) {
-  const {rtkBase:base,poleHeight,simulateBaseline,surveyRows}=cityExperiment;
+  const {rtkBase:base,poleHeight,simulateOccupation,rtkLimits,surveyRows}=cityExperiment;
   const index=0;
   const name=surveyRows(points)[index].name;
-  let stage, bubble, fix;
+  let stage, bubble;
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,matchMedia('(prefers-reduced-motion: reduce)').matches?0:ms));
   field.innerHTML=`<div class="rtk-world" aria-hidden="true"></div>
     <div class="rtk-log">
       <strong>GNSS RTK 模拟<span data-solution>未接差分</span></strong>
@@ -238,17 +266,20 @@ function runRover(field,{points,canvas,screen,goal,returnToDesk,record}) {
     });
     find('[data-position]').textContent=name+' · 本人实操';
   }
-  function showReduction(row) {
-    // Both the field display and the desk ledger use the recorded pole-tip coordinates.
-    const signed=d=>(d<0?'− ':'+ ')+Math.abs(d).toFixed(2);
-    const antenna=(base.H+fix.dH).toFixed(2);
-    result.innerHTML=`<span>基站 B 天线坐标 ＋ 基线增量 ＝ 流动站天线坐标（m）</span>
+  function showReduction(row,{fix,rounds,plane,height}) {
+    const axes=['X','Y','H'];
+    const line=(name,read)=>`<b>${name}</b>`+axes.map(k=>`<span>${read(k).toFixed(3)}</span>`).join('');
+    result.innerHTML=`<span>已投影至项目平面，用高程异常 ζ 将大地高 h 换成正常高 H = h − ζ。Δ 为两站天线坐标差。</span>
       <span class="rtk-equations">
-      ${['X','Y','H'].map((k,i)=>`<b>${['X 东','Y 北','H 高'][i]}</b><span>${base[k].toFixed(2)}</span>
-        <span>${signed(fix['d'+k])}</span><span>＝ ${(base[k]+fix['d'+k]).toFixed(2)}</span>`).join('')}
+        <b>单位 m</b><span>X 东</span><span>Y 北</span><span>H 正常高</span>
+        ${line('基站 B',k=>base[k])}
+        ${rounds.map((r,i)=>line('第 '+(i+1)+' 测回 Δ',k=>r['d'+k])).join('')}
+        ${line('平均 Δ',k=>fix['d'+k])}
+        ${line('流动站 B + 平均 Δ',k=>base[k]+fix['d'+k])}
       </span>
-      <span>杆尖对中且杆身竖直，X、Y 不变。地面高程要扣除杆高。</span>
-      <b class="rtk-subtract">H ＝ ${antenna} − ${fix.poleHeight.toFixed(3)} ＝ ${row.H.toFixed(2)} m</b>
+      <span>两测回较差与本次限值（m）<br>平面 ${plane.toFixed(3)} ≤ ${rtkLimits.plane.toFixed(3)}　高程 ${height.toFixed(3)} ≤ ${rtkLimits.height.toFixed(3)}</span>
+      <span class="rtk-offset">杆尖对中、杆身竖直，X 和 Y 不变，天线高程扣除杆高。</span>
+      <b class="rtk-subtract">地面 H ＝ ${(base.H+fix.dH).toFixed(3)} − ${fix.poleHeight.toFixed(3)} ＝ ${row.H.toFixed(2)} m</b>
       <span class="rtk-ground"><b>${row.name} · 地面点（m）</b>
         ${['X','Y','H'].map(k=>`<span>${k} <b data-ground="${k}">${row[k].toFixed(2)}</b></span>`).join('')}
       </span>`;
@@ -267,12 +298,10 @@ function runRover(field,{points,canvas,screen,goal,returnToDesk,record}) {
     level.hidden=true;
     prompt('fix','保持对中和整平，等待固定解');
     instrument.textContent='浮点解';
-    const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:720;
-    await new Promise(resolve=>setTimeout(resolve,duration));
+    await wait(720);
     if (!field.isConnected) return;
-    fix=simulateBaseline(points[index],height.valueAsNumber);
     instrument.textContent='固定解';
-    result.textContent='已解算两站天线间的基线，已换算到测区平面坐标和统一高程基准。';
+    result.textContent='有效卫星 18 颗，PDOP 1.4。固定解已稳定。保持气泡居中，手簿将自动观测两测回，每测回 20 个历元。';
     prompt('fixed','固定解稳定，记录后核对 X、Y、H','观测并记录');
   }
   function adjust(x,y) {
@@ -313,7 +342,8 @@ function runRover(field,{points,canvas,screen,goal,returnToDesk,record}) {
       prompt('height','读取杆高，设置流动站天线高度');
       instrument.textContent='差分已接入';
       locator();
-      result.textContent=`基站 B 天线（m）　X ${base.X.toFixed(2)}　Y ${base.Y.toFixed(2)}　H ${base.H.toFixed(2)}`;
+      result.innerHTML=`基站 B 天线（m）<br>X ${base.X.toFixed(2)}　Y ${base.Y.toFixed(2)}　H ${base.H.toFixed(2)}
+        <br>外业组已检核已知点 K，平面偏差 0.010 m，通过检核。`;
       find('.rtk-rod').hidden=false;
       heightForm.hidden=false;
       height.focus({preventScroll:true});
@@ -324,13 +354,26 @@ function runRover(field,{points,canvas,screen,goal,returnToDesk,record}) {
       adjust(.29*Math.cos(a),.29*Math.sin(a));
       level.focus({preventScroll:true});
     }else if(stage==='fixed'){
-      prompt('sampling','保持杆身竖直，正在采集固定解');
-      instrument.textContent='观测中';
-      const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:840;
-      await new Promise(resolve=>setTimeout(resolve,duration));
-      if(!field.isConnected)return;
-      points=record(index,fix);
-      showReduction(surveyRows(points)[index]);
+      prompt('sampling','保持杆身竖直，手簿自动采集两测回');
+      for(const [label,text] of [
+        ['第 1 测回','固定解稳定，采集 20 个历元。'],
+        ['重新初始化','模拟间隔 60 秒，重新解算整周模糊度。'],
+        ['第 2 测回','再次获得稳定固定解，采集 20 个历元并检查较差。'],
+      ]){
+        instrument.textContent=label;
+        result.textContent=text;
+        await wait(800);
+        if(!field.isConnected)return;
+      }
+      const observation=simulateOccupation(points[index],height.valueAsNumber);
+      if(!observation.fix){
+        instrument.textContent='较差超限';
+        result.textContent='两测回的坐标较差超出限值，未写入记录。请重新整平并观测。';
+        center();
+        return;
+      }
+      points=record(index,observation.fix);
+      showReduction(surveyRows(points)[index],observation);
       locator();
       instrument.textContent='已记录';
       prompt('return','已记录本点，另五点由外业组模拟测量。回站核对高亮行。','归站核对记录');

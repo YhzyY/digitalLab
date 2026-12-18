@@ -1,39 +1,51 @@
 'use strict';
 
-function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,flightSettings,readOnly}) {
+function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,flightSettings,readOnly,answers,saveAnswers}) {
   const ortho = citySurveyMap.orthophoto;
   const oblique = 'assets/survey-1.jpg';
   const {coverageSites, coverageCasesForBounds, planSurveyFlight} = cityExperiment;
   const included = coverageCasesForBounds(bounds);
+  const {sites,diagnoses,phase:progress,grade}=cityAssessment.coverage;
   const crop = citySurveyMap.imageCrop(bounds,1,1);
   const scope = [crop.x,crop.y,crop.width,crop.height];
   const width = bounds.maxX-bounds.minX, height = bounds.maxZ-bounds.minZ;
   const cases = [
     {
-      id:'bank', name:'滨河步道', problem:'shade',
+      id:'bank', ...sites.bank,
       before:[.497,.415,.173,.205], after:[.567,.43,.177,.283], target:[.39,.58],
       evidence:'两张航片里，步道在树冠边缘变暗并断开，靠近岸脚的地面难以辨认。',
-      method:'换到可见岸脚的一侧斜拍，选择较均匀的光线', landmark:'滨河步道边线',
+      landmark:'滨河步道边线',
     },
     {
-      id:'corner', name:'河东建筑', problem:'occlusion',
+      id:'corner', ...sites.corner,
       before:[.747,.417,.212,.23], after:[.808,.49,.186,.29], target:[.17,.71],
       evidence:'两张图都能看到屋顶，但俯拍视角没有完整记录楼角下方的立面。',
-      method:'从两个方向斜拍楼角和相邻立面', landmark:'前排建筑立面转角',
+      landmark:'前排建筑立面转角',
     },
     {
-      id:'glare', name:'跨河桥及护岸', problem:'glare',
+      id:'glare', ...sites.glare,
       before:[.513,.496,.218,.226], sameView:true, target:[.392,.43],
       evidence:'白亮斑在两张图之间移动，西岸的水陆交界线有一段被亮斑遮住。',
-      method:'避开反光方向，兼顾桥台和护岸', landmark:'原先被反光遮住的西岸水陆交界线',
+      landmark:'原先被反光遮住的西岸水陆交界线',
     },
   ].filter(({id}) => included.includes(id));
-  const diagnoses = [['shade','树荫或树冠影响'],['occlusion','建筑立面遮挡'],['glare','水面反光'],['gap','像片没有覆盖']];
-  const methods = [
-    ['same','沿原方向、原视角再拍一张'],
-    ...cases.map(({id,method}) => [id,method]),
-  ];
-  const phases = new Map(cases.map(({id}) => [id,completed.has(id) ? 3 : 0]));
+  const methods=cityAssessment.coverage.methods(included);
+  const phaseOf=id=>completed.has(id)?3:progress(id,answers[id]);
+  function confirmChoice(key,value) {
+    const {id}=active;
+    const prior=answers[id]?.[key]||[];
+    if(!value || readOnly)return false;
+    const correct=value===(key==='problem'?active.problem:id);
+    if(!prior.length || correct){
+      answers[id]={...answers[id],[key]:[...prior,value]};
+      saveAnswers(answers);
+    }
+    return correct;
+  }
+  function scoreText(){
+    const result=grade(bounds,answers,[...completed]);
+    return result.complete?'问题判断 '+result.problemScore+' / 2 分，补拍方式 '+result.methodScore+' / 2 分，验收 1 分。本步 '+result.score+' / 5 分。':'';
+  }
   let active;
   mount.innerHTML = `<div class="coverage-toolbar">
     <strong>航片覆盖检查 · ${Number(width.toFixed(1))} × ${Number(height.toFixed(1))} m</strong><label><input type="checkbox" data-footprint-toggle> 叠加第 5 步航片图幅</label>
@@ -113,7 +125,7 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       </div>${mark ? `<p class="coverage-landmark">${verified ? '已验收' : '框内核对目标'} · ${active.landmark}</p>` : ''}</figure>`;
   }
   function drawDetail() {
-    const phase = phases.get(active.id);
+    const phase = phaseOf(active.id);
     const before = imagePanel({
       src:ortho,crop:active.before,label:phase>=2 ? '补拍前' : '航片 A',
       effect:active.problem,position:'a',
@@ -142,7 +154,8 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
     if (value) {
       const badge = document.createElement('span');
       badge.className = 'coverage-confirmed';
-      badge.textContent = '✓ ' + confirmed;
+      const first=answers[active.id]?.[number===1?'problem':'method']?.[0];
+      badge.textContent = !first?'✓ '+confirmed:first===value?'✓ 首次正确':'已纠正';
       row.append(badge);
     }
     fields.append(row);
@@ -172,11 +185,11 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
     if (!active) {
       detail.hidden = true;
       body.prepend(instructions);
-      instructions.textContent = readOnly && !completed.size ? '此前已完成本步，可在总览中查看测区内的航片。'
-        : '在航拍总览中点击一处「待核查」。可叠加第 5 步的图幅，区分漏飞与影像质量问题。';
+      instructions.textContent = scoreText() || (readOnly ? '此前已完成本步，可在总览中查看测区内的航片。'
+        : '点击「待核查」比较航片。问题判断和补拍方式各 2 分，按首次确认计分。完成全部验收得 1 分。');
       return;
     }
-    const phase = phases.get(active.id);
+    const phase = phaseOf(active.id);
     // Confirming the diagnosis leaves the same two photos on the tablet.
     if (detail.hidden || phase!==1) drawDetail();
     fields.append(instructions);
@@ -184,17 +197,15 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       instructions.textContent = '查看本区航片。';
       return;
     }
-    instructions.textContent = phase===0 ? '比较航片 A 和 B，判断影响本区的主要问题。' : '';
+    instructions.textContent = phase===0 ? '比较航片 A 和 B，判断影响本区的主要问题。首次确认计分。' : '';
     const diagnosis = addQuestion(1,'判断问题',diagnoses,phase>0 ? active.problem : '','已确认');
     diagnosis.dataset.coverageAnswer = '';
     if (phase===0) {
       addAction(diagnosis.parentElement,'确认问题',() => {
-        if (!diagnosis.reportValidity()) return;
-        if (diagnosis.value!==active.problem) {
-          feedback.textContent = '请再比较两张航片。' + active.evidence;
+        if (!confirmChoice('problem',diagnosis.value)) {
+          feedback.textContent = diagnosis.value?'请再比较两张航片。' + active.evidence:'请选择航片中的主要问题。';
           return;
         }
-        phases.set(active.id,1);
         renderCase();
         fields.querySelector('[data-coverage-method]').focus();
       },true);
@@ -202,16 +213,16 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       return;
     }
 
-    feedback.textContent = '判断正确。' + active.evidence;
+    feedback.textContent = active.evidence;
     fields.append(feedback);
     const method = addQuestion(2,'补拍方式',methods,phase>=2 ? active.id : '','已补拍');
     method.dataset.coverageMethod = '';
     if (phase===1) {
-      method.addEventListener('change',() => method.setCustomValidity(''));
       const execute = addAction(method.parentElement,'执行补拍',() => {
-        if (method.value && method.value!==active.id) method.setCustomValidity('这种方式无法解决本区的问题，请重新选择。');
-        if (!method.reportValidity()) return;
-        phases.set(active.id,2);
+        if (!confirmChoice('method',method.value)){
+          feedback.textContent=method.value?'这种方式无法解决本区的问题。'+active.evidence:'请选择补拍方式。';
+          return;
+        }
         renderCase();
         fields.querySelector('[data-confirm-review]').focus({preventScroll:true});
         mount.scrollTop = 0;
@@ -227,7 +238,6 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       fields.append(review);
       const confirmReview = addAction(review,'确认验收',() => {
         const id = active.id;
-        phases.set(id,3);
         record(id);
         renderCase();
         overview.focus({preventScroll:true});
@@ -238,7 +248,7 @@ function mountCoverageReview({mount,body,bounds,completed,record,flightChoice,fl
       status.className = 'sw-status';
       status.setAttribute('role','status');
       status.dataset.done = 'true';
-      status.textContent = cases.every(({id}) => completed.has(id)) ? '测区内的待核查区域均已验收，可以保存补采结果。' : '本区已验收，请继续核查其他区域。';
+      status.textContent = cases.every(({id}) => completed.has(id)) ? scoreText() || '测区内的待核查区域均已验收。' : '本区已验收，请继续核查其他区域。';
       fields.append(status);
     }
   }

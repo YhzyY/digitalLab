@@ -86,7 +86,10 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   }
   photoScene.updateMatrixWorld(true);
 
-  const sections=reuseProduct?[]:controls.map(()=>({positions:[],colors:[],features:[]}));
+  // Older completed surveys may lack individual points. Keep their cloud
+  // in one section without inventing any measured controls.
+  const sections=Array.from({length:reuseProduct?0:Math.max(1,controls.length)},
+    ()=>({positions:[],colors:[],features:[]}));
   if (sections.length) {
     function closest(x,z) {
       let nearest=0, distance=Infinity;

@@ -40,11 +40,23 @@ globalThis.cityInspection=(()=>{
   }
   // Rectangles use percentages of the displayed photo so resizing preserves the answer.
   function matchesSelection(station,box){
+    if (!box || ![box.x,box.y,box.w,box.h].every(Number.isFinite) ||
+        box.x<0 || box.y<0 || box.w<=0 || box.h<=0 || box.x+box.w>100 || box.y+box.h>100) return false;
     const [x,y,w,h]=station.hotspot;
     const overlapW=Math.max(0,Math.min(x+w,box.x+box.w)-Math.max(x,box.x));
     const overlapH=Math.max(0,Math.min(y+h,box.y+box.h)-Math.max(y,box.y));
     const area=overlapW*overlapH;
     return area>=w*h*.5&&area>=box.w*box.h*.28;
+  }
+  function readBoxes(boxes,previous){
+    const valid={};
+    for(const station of stations){
+      const box=previous?.[station.id]??boxes?.[station.id];
+      if(!matchesSelection(station,box))continue;
+      const {x,y,w,h}=box;
+      valid[station.id]={x,y,w,h};
+    }
+    return valid;
   }
   function markers(marks){
     const completed=new Set(marks);
@@ -64,5 +76,9 @@ globalThis.cityInspection=(()=>{
     }
     return rows;
   }
-  return {stations,criteria,viewBounds,markers,rows,matchesSelection};
+  function grade(marks){
+    const ids=rows(marks).map(station=>station.id);
+    return {ids,score:ids.length,scoringModel:'在现场照片中准确框出设备，每台 1 分。同一设备只计一次，共 5 分。'};
+  }
+  return {stations,criteria,viewBounds,markers,rows,matchesSelection,readBoxes,grade};
 })();

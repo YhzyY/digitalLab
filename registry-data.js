@@ -27,5 +27,7 @@ globalThis.cityRegistry = (() => {
     }
     return [...result.values()];
   }
-  return {objects,normalize,usages,speeds};
+  // A second building cannot stand in for the bridge, or vice versa.
+  const complete=assets=>['building','bridge'].every(kind=>assets.some(asset=>asset.kind===kind));
+  return {objects,normalize,complete,usages,speeds};
 })();

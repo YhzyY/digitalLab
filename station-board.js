@@ -23,6 +23,7 @@ globalThis.stationBoard = (() => {
     const marked = finished === progress && finished === current ? finished : 0;
     return {
       target, follow: current || target, last: progress === steps.length, marked,
+      celebrate: marked === steps.length,
       notes: steps.map(({number:n,title})=>({
         n, title, done:n<=progress, available:n<=target, next:n===target, colour:noteColours[owner(n)]
       }))
@@ -31,7 +32,7 @@ globalThis.stationBoard = (() => {
 
   function open({root, progress, current, go, finished, completion}) {
     if (root.querySelector('dialog[open]')) return;
-    const {target, follow, last, marked, notes} = plan(progress, current, finished);
+    const {target, follow, last, marked, notes, celebrate} = plan(progress, current, finished);
     const dialog = document.createElement('dialog');
     dialog.className = 'station-board';
     dialog.setAttribute('aria-labelledby','board-title');
@@ -78,6 +79,32 @@ globalThis.stationBoard = (() => {
     dialog.showModal();
     const visible = dialog.querySelector('.just-finished') || dialog.querySelector('[aria-current]');
     visible.scrollIntoView({block:'nearest',inline:'nearest'});
+    if (celebrate) finishShift(dialog,visible,completion);
+  }
+
+  async function finishShift(dialog,note,completion) {
+    // Let the last pen stroke finish, including the reduced-motion version.
+    await Promise.allSettled(note.getAnimations({subtree:true}).map(animation=>animation.finished));
+    await new Promise(resolve=>setTimeout(resolve,700));
+    if(!dialog.isConnected || !dialog.open)return;
+    dialog.onkeydown=null;
+    dialog.innerHTML=`<section class="shift-complete">
+      <svg class="shift-seal" aria-hidden="true" viewBox="0 0 168 120" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+        <circle cx="84" cy="60" r="54" opacity=".45"/>
+        <circle cx="84" cy="60" r="49"/>
+        <path d="M4 60h18m-9-6 6 6-6 6-6-6zM146 60h18m-9-6 6 6-6 6-6-6z" stroke-width="1.5"/>
+        <path d="m70 39 10 10 20-21" stroke-width="5"/>
+        <path d="M46 65q38-15 76 0M46 76q10-22 21-2c5-18 29-18 34 0q11-20 21 2M52 63v-7m14 3v-7m36 7v-7m14 11v-7"/>
+        <path d="M53 83q7 4 15 0t16 0 16 0 15 0M73 93h22" opacity=".8"/>
+      </svg>
+      <p class="shift-station">数字孪生城市　·　${steps.length} 项任务全部完成</p>
+      <h2 id="board-title" tabindex="-1">恭喜完成实验！</h2>
+      <blockquote>“干得漂亮，工程师！你成功搭建了城市数字孪生系统，并实现了城市数据融合，为城市的数字化管理和市民的生活便利做出了突出贡献。”<cite>滨河测绘站</cite></blockquote>
+      <p class="shift-score"></p>
+      <a href="#home">返回首页</a>
+    </section>`;
+    dialog.querySelector('.shift-score').textContent=completion||'';
+    dialog.querySelector('h2').focus({preventScroll:true});
   }
   return {open,plan,progressOf};
 })();

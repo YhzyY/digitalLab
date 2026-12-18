@@ -1,19 +1,18 @@
 'use strict';
 
-function mountPurposeQuiz({root,body,done,locked,answer,hasScope,saveChoice}) {
+function mountPurposeQuiz({root,body,done,locked,answer,saveChoice}) {
   const quiz=cityExperiment.purposeQuiz;
   const selected=quiz.read(answer);
   const answers=selected.length?{purpose:selected}:{};
-  const pending=()=>hasScope() && !done && !locked && !answers.purpose;
+  const pending=()=>!done && !locked && !answers.purpose;
   const review=document.createElement('button');
   review.type='button';
   review.dataset.reviewQuiz='';
   body.append(review);
   function update() {
     const grade=quiz.grade(answers.purpose,done);
-    review.hidden=!hasScope() || (!pending() && !answers.purpose);
-    review.textContent=pending()?'系统用途 · 继续答题'
-      :(done?'本步 '+grade.score+' / 6 分':'系统用途 '+grade.theory+' / 2 分')+' · 查看解析';
+    review.hidden=!answers.purpose;
+    review.textContent=(done?'本步 '+grade.score+' / 6 分':'系统用途 '+grade.theory+' / 2 分')+' · 查看解析';
   }
   const open=after=>openStationQuiz({
     root, questions:[quiz], answers, after,
@@ -24,7 +23,7 @@ function mountPurposeQuiz({root,body,done,locked,answer,hasScope,saveChoice}) {
   });
   review.onclick=()=>open();
   update();
-  return {pending,open,update};
+  return {pending,open};
 }
 
 // The team lead asks before a task, at take-off, or at the debrief.
@@ -52,7 +51,30 @@ function mountTaskQuiz({root,number,done,locked,knowledge,saveChoice}) {
   review.onclick=()=>{book.close();open();};
   book.querySelector('[data-use=replay]').after(review);
   update();
-  return {pending,open,phase:q.phase};
+  return {pending,open,phase:q.phase,answer:()=>answers[q.id]};
+}
+
+// Opposite headings of the same registered intersection. Both views are
+// cut from the existing orthophoto, with the marks fixed to the same pixels.
+function matchingPhotos(selected,correct) {
+  const corners={A:[765,726],B:[700,726],C:[700,669],D:[765,669]};
+  const photo=back=>{
+    const marks=back?Object.keys(corners):[correct];
+    return `<figure><figcaption>${back?'航片乙 · 朝南':'航片甲 · 朝北'}</figcaption>
+      <svg viewBox="${back?'0 0 266 164':'0 0 344 212'}" role="img" aria-label="${back?'公园位于画面右下角，桥在左边':'P 在临江大道路口靠公园的路缘转角，桥在右边'}">
+        <image href="${citySurveyMap.orthophoto}" width="1490" height="1055"
+          transform="${back?'translate(865 776) rotate(180)':'translate(-541 -565)'}"/>
+        ${marks.map(key=>{
+          const [x,y]=corners[key],tx=back?865-x:x-541,ty=back?776-y:y-565;
+          const offset=tx<133?-22:22;
+          const state=!back?'target':selected && key===correct?'right':key===selected?'wrong':'';
+          return `<g transform="translate(${tx} ${ty})" data-mark="${key}" data-state="${state}">
+            <circle r="8"/><circle class="match-letter" cx="${offset}" r="12"/>
+            <text x="${offset}" y="5">${back?key:'P'}</text></g>`;
+        }).join('')}
+      </svg></figure>`;
+  };
+  return '<div class="match-photos">'+photo(false)+photo(true)+'</div>';
 }
 
 // Only a submitted answer is persisted. Explanations are read-only on review.
@@ -77,8 +99,9 @@ function openStationQuiz({root,questions,answers,after,save}) {
     const score=multi?q.grade(picked,false).theory:selected===q.correct?max:0;
     const correctNames=q.options.filter(([id])=>correct.includes(id)).map(([,name])=>name);
     const feedback=score===max?'回答正确':score?'漏选了部分用途':'回答有误';
-    const next=q.phase?(reviewing?'返回现场':q.phase==='launch'?'开始飞行采集':q.phase==='review'?'保存本步结果':'开始操作')
-      :!last?questions[index+1].title:reviewing || multi?'返回图台':'铺开图纸';
+    const next=(q.step===2 || q.step===4) && after?'前往任务白板'
+      :q.phase?(reviewing?'返回现场':q.phase==='launch'?'开始飞行采集':q.phase==='review'?'保存本步结果':'开始操作')
+      :!last?questions[index+1].title:reviewing?'返回图台':multi?'圈定监测区域':'铺开图纸';
     const label=q.phase?'组长　/　'+(q.phase==='review'?'任务复盘':'现场提问'):multi?'滨河测绘站　/　系统用途':'透光图台　/　参考框架';
     dialog.dataset.frame=q.id;
     dialog.innerHTML=`<header>
@@ -88,6 +111,7 @@ function openStationQuiz({root,questions,answers,after,save}) {
     </header>
     <h2 id="datum-title" tabindex="-1">${q.title}</h2>
     <p id="datum-question">${q.prompt}</p>
+    ${q.id==='gcp'?matchingPhotos(selected,q.correct):''}
     <div class="datum-options" role="group" aria-labelledby="datum-question">
       ${q.options.map(([key,label],i)=>{
         const caption=`<b>${'ABCD'[i]}</b><span>${label}</span>`;
@@ -116,12 +140,26 @@ function openStationQuiz({root,questions,answers,after,save}) {
       };
     } else {
       const submit=dialog.querySelector('[data-submit]');
-      options.onchange=()=>{submit.disabled=!options.querySelector('input:checked');};
+      const candidates=dialog.querySelector('.match-photos figure:last-child');
+      if(candidates)candidates.onclick=event=>{
+        const key=event.target.closest('[data-mark]')?.dataset.mark;
+        if(key)options.querySelector('[data-answer="'+key+'"]').click();
+      };
+      options.onchange=()=>{
+        const choice=options.querySelector('input:checked');
+        submit.disabled=!choice;
+        for(const mark of candidates?.querySelectorAll('[data-mark]')||[])mark.dataset.state=mark.dataset.mark===choice?.value?'picked':'';
+      };
       submit.onclick=()=>{
         const choices=Array.from(options.querySelectorAll('input:checked'),input=>input.value);
         if(!dialog.open || answers[q.id] || !choices.length)return;
         answers[q.id]=multi?choices:choices[0];
         save(q.id);
+        if (q.phase==='dialogue' && after) {
+          dialog.close();
+          after();
+          return;
+        }
         showQuestion(index);
       };
     }

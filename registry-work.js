@@ -26,7 +26,7 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
   city.root.parentElement.after(identity);
   const objects=cityRegistry.objects(bounds), byId=new Map(objects.map(object=>[object.id,object]));
   const category=kind=>kind==='building'?'建筑物':'桥梁';
-  const hasBoth=()=>['building','bridge'].every(kind=>assets.some(asset=>asset.kind===kind));
+  const hasBoth=()=>cityRegistry.complete(assets);
   finished.querySelector('[data-registry-next]').onclick=()=>{
     if (!hasBoth()) return;
     if (!done) record('registry',{persist:false});
@@ -44,6 +44,8 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       task.textContent=complete?'✓ '+text+'数字身份证已挂接':(kind==='building'?'①':'②')+' 点击模型中的一'+(kind==='building'?'栋楼':'座桥')+'，填写数字身份证';
     }
     finished.hidden=!hasBoth();
+    if (!finished.hidden) finished.querySelector('span').textContent=
+      '楼栋和桥梁均已挂接，实操得 '+cityAssessment.registryPoints+' 分。';
     tasks.hidden=!segmented||hasBoth();
     status.hidden=ready && segmented && objects.some(object=>object.kind==='building');
   }
@@ -68,12 +70,11 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
     selected=object;
     const saved=assets.find(asset=>asset.id===object.id);
     identity.hidden=false;
-    identity.innerHTML='<header><h3 id="registry-title">数字身份证</h3><span class="registry-object-id"></span></header><div class="registry-fields"></div>';
-    identity.querySelector('.registry-object-id').textContent='对象编号 '+object.id;
+    identity.innerHTML='<header><h3 id="registry-title">数字身份证</h3></header><div class="registry-fields"></div>';
     const fields=identity.querySelector('.registry-fields');
     if (saved) {
       const details=document.createElement('dl');
-      for (const [key,value] of [['对象类别',category(saved.kind)],['对象名称',saved.name],
+      for (const [key,value] of [['对象编号',saved.id],['对象类别',category(saved.kind)],['对象名称',saved.name],
         ...(saved.kind==='building'?[['用途',saved.usage],['层数',saved.floors+'层']]:[['限速',saved.speed+' km/h']])]) {
         const term=document.createElement('dt'),definition=document.createElement('dd');
         term.textContent=key;definition.textContent=value;details.append(term,definition);
@@ -92,7 +93,12 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       } else { field.type='text';field.maxLength=40;field.placeholder=placeholder; }
       label.append(field);
       form.append(label);
+      return field;
     }
+    const code=input('对象编号','id',null,'');
+    code.required=false;
+    code.readOnly=true;
+    code.value=object.id;
     input('对象类别','category',[['building','建筑物'],['bridge','桥梁']]);
     input('对象名称','name',null,object.kind==='building'?'例如：教学主楼':'例如：景观桥');
     if (object.kind==='building') {
@@ -113,6 +119,7 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       if (!valid) { error.textContent='请填写完整的对象名称和属性。';return; }
       assets=assets.filter(asset=>asset.id!==object.id).concat(valid);
       record(object.kind,{persist:false});
+      if (hasBoth()) record('registry',{persist:false});
       saveRecords(assets);addLabel(valid);showToast();refresh();select(object);
       city.requestFrame();
     };

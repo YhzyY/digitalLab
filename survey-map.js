@@ -40,7 +40,7 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
   const help = controls.querySelector('.survey-photo__help');
   surface.style.setProperty('--sheet-ratio', width / height);
   surface.style.aspectRatio = 'var(--sheet-ratio)';
-  help.textContent = locked ? '查看已保存的测区。' : '在规划图上拖动圈选，完整覆盖红框内的核心监测区。圈定后回答系统用途题，再点击“应用并更新场景”。';
+  help.textContent = locked ? '查看已保存的测区。' : '选择预设测区或在图上拖动圈选，完整覆盖红框内的核心监测区后，点击“确认监测区域”。';
   actions.hidden = locked;
   surface.tabIndex = locked ? -1 : 0;
   surface.setAttribute('role', 'group');
@@ -75,7 +75,7 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
     box.classList.toggle('is-applied', applied);
     const w = selection.maxX - selection.minX, h = selection.maxZ - selection.minZ;
     status.textContent = `${w} × ${h} m · ${(w * h / 10000).toFixed(2)} 公顷 · ` +
-      (applied ? '已应用的建模边界。' : valid(selection) ? '边界预览，应用后按此范围建模。' : '请扩大选框，完整覆盖浅红色线框内的监测区。');
+      (applied ? '已确认的建模边界。' : valid(selection) ? '边界预览，确认后按此范围建模。' : '请扩大选框，完整覆盖浅红色线框内的监测区。');
   }
   function commit() {
     if (!locked && valid(selection)) {

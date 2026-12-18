@@ -36,10 +36,8 @@ globalThis.createTrafficIncident=function(parent,station,outline){
     car.rotation.y=-angle;
   }
   place(straight,-2.2,1.32,0);place(turning,.55,.22,1.04);
-  const queue=[];
-  for(const [direction,lane] of [[1,1.325],[1,3.975],[-1,-1.325]]){
-    for(let i=0;i<6;i++)queue.push({dx:direction,dz:0,z:cz+lane,initialX:cx-direction*(8.3+5.35*i),rank:i});
-  }
+  const queue=cityScenarios.stoppedLanes.flatMap(({direction,offset,vehicles})=>
+    vehicles.map(({plate},rank)=>({plate,rank,dx:direction,dz:0,z:cz+offset,initialX:cx-direction*(8.3+5.35*rank)})));
   const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function update(state,now){
     const phase=state?.trafficPhase;

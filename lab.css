@@ -237,7 +237,7 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 
 .source-views { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
 .source-views:empty { display: none; }
-.source-views button, .reference-jump {
+.source-views button {
   border: 1px solid #bdcfc3;
   border-radius: 6px;
   background: #f9fcf7;
@@ -259,25 +259,12 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 }
 .source-map figcaption span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 
-.reference-group { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.reference-group legend { font-size: 14px; font-weight: 700; margin-bottom: 5px; }
-.reference-point-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin: 0; padding: 9px 0; border-bottom: 1px solid var(--line); font-weight: 500;
-}
-.reference-point-hint { color: #a62432; }
-.reference-points { margin-block: 12px; }
-.reference-checklist { margin: 0; padding-inline-start: 1.45em; font-size: 14px; }
-.reference-point-actions { display: grid; grid-template-columns: auto 1em; align-items: center; flex: 0 0 auto; gap: 6px; }
-.reference-jump { white-space: nowrap; }
-.reference-checkmark { min-width: 1em; color: #205840; font-weight: 700; text-align: center; }
 .reference-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reference-actions .button { width: auto; margin-top: 0; }
 .reference-actions [hidden] { display: none; }
 .reference-actions .source-import { position: relative; isolation: isolate; overflow: hidden; min-width: 112px; }
 .reference-actions [data-convert][aria-busy],
 .reference-actions [data-convert][data-imported] { color: #193e31; background: #e5eee6; }
-.reference-result { min-height: 1.4em; margin: 8px 0 0; font-weight: 700; color: #205840; }
 .reference-map { position: relative; }
 .reference-map canvas { display: block; width: 100%; height: auto; }
 .reference-map[data-selectable] canvas { touch-action: none; cursor: crosshair; }
@@ -339,9 +326,18 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 .quality-table td, .quality-table th[scope="row"] { vertical-align: middle; }
 .quality-report-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; gap: 8px; margin-top: 10px; }
 .quality-report-actions .button { margin-top: 0; }
-.quality-report-link { justify-self: center; padding: 8px; color: #175696; text-decoration: underline; text-underline-offset: 3px; }
-.device-dialog.quality-report-dialog { width: min(720px, calc(100% - 24px)); }
-.quality-report-dialog img { display: block; margin-block: 12px; border: 1px solid var(--line); border-radius: 7px; }
+.quality-report { position:relative; overflow:hidden; margin:0; height:100%; padding:clamp(6px,1.5vw,24px); display:grid; grid-template-rows:minmax(0,1fr) auto; justify-items:center; gap:10px; }
+.quality-report img { width:100%; height:100%; min-height:0; object-fit:contain; }
+.playing[data-view=tool] #city-mount:has(.quality-report) .interactive-city,
+.playing[data-view=room] .quality-report { display:none; }
+@media (min-width:701px) {
+  .quality-report .quality-table { position:absolute; top:0; left:0; clip-path:inset(50%); pointer-events:none; }
+}
+@media (max-width:700px) {
+  .quality-report img {display:none;}
+  .quality-report {grid-template-rows:auto auto; align-content:safe center; font-size:12px;}
+  .quality-report table {width:100%;}
+}
 .quality-result { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: #f7ede0; color: #724720; border-radius: 7px; font-weight: 700; }
 .quality-result[data-passed="true"] { background: #e7f4e9; color: #205839; }
 .quality-result::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #b66a24; }
@@ -351,10 +347,9 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
   background: #f4fff5; color: #14583c; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .quality-marker::after { position: absolute; left: 50%; top: 100%; height: var(--marker-stem,8px); width: 2px; background: #1c694b; content: ''; }
 .quality-marker[data-measured] { background: #dcefe1; opacity: 1; }
-.quality-reading, .quality-report-snapshot { position: fixed; z-index: 20; pointer-events: none; box-shadow: 0 4px 14px #24493a33; }
+.quality-reading { position: fixed; z-index: 20; pointer-events: none; box-shadow: 0 4px 14px #24493a33; }
 .quality-reading { padding: 8px 11px; border: 1px solid #8bc3a5; border-radius: 6px; background: #f2fff3; color: #184a35;
   font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.quality-report-snapshot { object-fit: fill; border: 1px solid #8bc3a5; border-radius: 6px; }
 .registry-status { line-height: 1.65; color: #435d50; }
 .registry-tasks { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:0 3em; }
 .registry-tasks [data-registry-task]:not([data-complete]) { color: #ad2939; }
@@ -370,13 +365,13 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 }
 .registry-identity header { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-bottom:13px; padding-bottom:10px; border-bottom:1px solid #ad935f70; }
 .registry-identity h3 { margin:0; font-size:17px; }
-.registry-object-id { font-size:12px; color:#655831; }
 .registry-fields form { display:grid; gap:10px; }
 .registry-fields label { display:grid; grid-template-columns:4em minmax(0,1fr); align-items:center; gap:8px; font-size:14px; font-weight:600; }
 .registry-fields :is(input,select) {
   min-width:0; width:100%; height:36px; padding:5px 7px; border:1px solid #b7ab83; border-radius:4px;
   background:#fffdf4; color:#234937; font:inherit; font-weight:400;
 }
+.registry-fields input[readonly] {background:#e9e8e1; border-color:#c3c2ba; color:#636660; cursor:default; font-variant-numeric:tabular-nums;}
 .registry-fields select:invalid {color:#68726c;}
 .registry-fields option:not([value=""]) {color:#234937;}
 .registry-fields .button,.registry-error {grid-column:1 / -1;}

@@ -22,6 +22,8 @@ test('a committed task gets one animated check, and the next note crosses module
     assert.equal(state.marked,n);
     assert.equal(state.target,Math.min(n+1,steps.length));
     assert.equal(state.last,n===steps.length);
+    assert.equal(state.celebrate,n===steps.length);
+    assert.equal(plan(n,n).celebrate,false);
     assert.equal(state.notes.filter(note=>note.next).length,1);
     assert.equal(state.notes.filter(note=>note.done).length,n);
     assert.equal(state.notes.filter(note=>note.available).length,state.target);
@@ -38,6 +40,8 @@ test('reviewing or resetting earlier work cannot re-animate a stale check or unl
   assert.equal(plan(5,2).follow,2);
   assert.equal(plan(5,2).target,6);
   assert.equal(plan(5,2,2).marked,0);
+  assert.equal(plan(steps.length-1,steps.length,steps.length).celebrate,false);
+  assert.equal(plan(steps.length,steps.length-1,steps.length).celebrate,false);
 });
 test('repositioning controls holds navigation at the survey until the new fixes are saved', () => {
   const {progressOf}=globalThis.stationBoard;
@@ -59,6 +63,7 @@ test('each desk briefing opens and ends with the lead, with the new engineer ask
       assert.equal(heading,title);
       assert.equal(speaker,i%2?'工程师':'组长');
       if(i%2)assert.match(text,/？/);
+      assert.doesNotMatch(text,/选择题|做一道|勾选|提交答案|核对成绩|答题|评分/);
     });
   }
   const welcome=lines(1,{intro:true});
@@ -70,4 +75,20 @@ test('each desk briefing opens and ends with the lead, with the new engineer ask
   assert.match(lines(4,{reposition:true})[1].text,/？/);
   assert.match(lines(4)[2].text,/检查点/);
   assert.match(lines(steps.length,{closing:true})[1].text,/家长/);
+});
+
+test('registry uses a dialogue turn and video tracking is assessed only at save',()=>{
+  const {bank}=cityAssessment;
+  for(const step of [6,11,14])assert.equal(bank[step],undefined);
+  for(const step of [2,4,13,15])assert.equal(bank[step].phase,'review');
+  assert.equal(bank[10].phase,'dialogue');
+  for(const [answer,label] of bank[10].options){
+    const script=stationStory.lines(10,{answer});
+    const pos=script.findIndex(line=>line.question);
+    assert.equal(script[pos].speaker,'组长');
+    assert.ok(script[pos].text.includes(bank[10].prompt));
+    assert.ok(script[pos+1].text.includes(label));
+    assert.match(script[pos+2].text,/唯一.*编号/);
+    assert.match(script.at(-1).text,/楼.*桥/);
+  }
 });

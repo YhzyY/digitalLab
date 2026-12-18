@@ -17,7 +17,7 @@ globalThis.createCityView = function createCityView() {
   keyboardCursor.setAttribute('aria-hidden','true');
   keyboardCursor.hidden = true;
   root.append(keyboardCursor);
-  let alignment, alignmentOptions, alignmentCamera, cameraTransition, registry;
+  let alignment, alignmentOptions, alignmentCamera, cameraTransition, registry, briefing;
   // Keep the full showcase and the student's latest survey available across navigation.
   const reconstructionCache = new Map();
   let cacheSlot;
@@ -37,7 +37,8 @@ globalThis.createCityView = function createCityView() {
   let playing = !reduced, previewPlaying = !reduced;
   const start = { azimuth: .23, elevation: .86, zoom: 1, shiftY: 0, street: false, x: -15, y: 4, z: 17 };
   const pose = { ...start };
-  const showcaseStart = { ...start, azimuth: .14, elevation: .414, zoom: 1.07, x: 9, z: 1 };
+  // Match the front and side edges of the cutting mat in the studio.
+  const showcaseStart = { ...start, azimuth: .307, elevation: .312, zoom: 1.07, x: 9, z: 1 };
   const showcase = { ...showcaseStart };
   const view = () => preview ? showcase : pose;
   function init() {
@@ -160,7 +161,12 @@ globalThis.createCityView = function createCityView() {
   function overview() {
     if (!bounds) return start;
     const w = bounds.maxX - bounds.minX, d = bounds.maxZ - bounds.minZ;
-    return {...start, x: (bounds.minX + bounds.maxX) / 2, y: visual.aligning ? 22 : visual.cadBasemap && visual.flightSettings ? 16 : start.y, z: (bounds.minZ + bounds.maxZ) / 2 + d * .05,
+    // Face north across the planning tablet. Keep the aircraft above the
+    // centre of the crop and the near edge of any survey inside the frame.
+    if (visual.cadBasemap && visual.flightSettings) return {...start,
+      azimuth:-.009, elevation:.63, zoom:Math.min(399/w,205/d),
+      x:bounds.minX+w*.475, y:16, z:bounds.minZ+d*.455};
+    return {...start, x: (bounds.minX + bounds.maxX) / 2, y: visual.aligning ? 22 : start.y, z: (bounds.minZ + bounds.maxZ) / 2 + d * .05,
       zoom: Math.min(339 / w, 240 / d)};
   }
   function applyScope(next) {
@@ -212,7 +218,7 @@ globalThis.createCityView = function createCityView() {
 
   function toolbar() {
     const active = preview ? previewPlaying : playing;
-    control.textContent = preview ? (active ? '暂停预览' : '播放预览') : (active ? '暂停仿真' : '播放仿真');
+    control.textContent = preview ? (active ? '暂停车流' : '播放车流') : (active ? '暂停仿真' : '播放仿真');
     control.setAttribute('aria-pressed', String(active));
   }
   function setCamera(action) {
@@ -364,10 +370,14 @@ globalThis.createCityView = function createCityView() {
         }
       }
     }
+    projectView(p,width,height);
+  }
+  function projectView(p,width,height) {
     const aspect = width / height;
     camera.aspect = aspect;
     camera.fov = p.street ? 57 : 30;
-    const frustumHeight = Math.max(239, 405 / aspect);
+    const frameWidth = preview || briefing ? 472 : visual.cadBasemap && visual.flightSettings ? 505 : 405;
+    const frustumHeight = Math.max(239, frameWidth / aspect);
     const distance = p.street ? 31 / p.zoom : frustumHeight / (2 * Math.tan(Math.PI / 12)) / .87 / p.zoom;
     const horizontal = distance * Math.cos(p.elevation);
     camera.position.set(p.x + horizontal * Math.sin(p.azimuth), p.y + distance * Math.sin(p.elevation), p.z + horizontal * Math.cos(p.azimuth));
@@ -460,7 +470,7 @@ globalThis.createCityView = function createCityView() {
   // traffic frames. Moving vehicles still pass behind buildings and trees.
   let backdrop;
   function drawCity(moving) {
-    const cacheable=softwareRenderer && visual.scenario?.number>=15 && !moving &&
+    const cacheable=softwareRenderer && (preview || visual.scenario?.number>=15) && !moving &&
       alignment?.modelKind()==='refined' && !tableLift && canvas.width*canvas.height<=2500000;
     if (!cacheable) {
       renderer.render(scene,camera);
@@ -647,10 +657,69 @@ globalThis.createCityView = function createCityView() {
     });
   }
 
+  // Borrow the existing WebGL canvas during the conversation. The student's
+  // camera, controls and the unfinished task stay in the instrument.
+  function showOnDesk(host,previous,area,scenario,markers,signal) {
+    if (!renderer || !alignment) return false;
+    const slot=document.createComment('city-gl');
+    canvas.replaceWith(slot);
+    host.append(canvas);
+    const {minX,maxX,minZ,maxZ}=area;
+    const scale=Math.min(339/(maxX-minX),240/(maxZ-minZ));
+    const view={...showcaseStart,x:(minX+maxX)/2+12/scale,z:(minZ+maxZ)/2,
+      zoom:showcaseStart.zoom*scale};
+    // Replaying step 8 after texturing must still show the step 7 cloud.
+    let model=alignment;
+    if (previous===7 && (alignmentOptions.reuseProduct || alignment.modelKind()!=='sparse')) {
+      model=createAlignmentScene({scene,bounds:area,controls:alignmentOptions.controls,
+        trees:city.surveyTrees,clipPlanes:cutPlanes,request,softwareRenderer});
+      model.restore(true);
+    }
+    const planes=renderer.clippingPlanes;
+    renderer.clippingPlanes=cutPlanes.map((plane,i)=>new T.Plane(plane.normal,[-minX,maxX,-minZ,maxZ][i]));
+    const dots=markers.map(({position,kind})=>{
+      const pin=document.createElement('i');
+      pin.className='desk-point '+kind;
+      host.append(pin);
+      return {pin,position};
+    });
+    briefing={view,model,dots,frame:{stage:previous,scenario,useRefinedModel:true}};
+    const temporary=model!==alignment;
+    last=0;
+    signal.addEventListener('abort',()=>{
+      if (temporary) model.dispose();
+      slot.replaceWith(canvas);
+      renderer.clippingPlanes=planes;
+      briefing=null;
+      last=0;
+      request();
+    },{once:true});
+    request();
+    return true;
+  }
+  function drawBriefing(time,width,height,dt) {
+    const {view,model,dots,frame}=briefing;
+    if (model.restoringProduct()) return;
+    projectView(view,width,height);
+    model.update(time);
+    model.projectProductColors(camera,width,height);
+    if (model===alignment) root.dataset.alignmentModel=model.modelKind();
+    if (frame.scenario) {
+      const report=city.update(frame,playing?dt:0,false);
+      drawCity(false);
+      if (playing && report.animated) request();
+    } else renderer.render(model.group,camera);
+    for(const {pin,position} of dots) {
+      point.fromArray(position).project(camera);
+      pin.style.left=(point.x+1)*50+'%';
+      pin.style.top=(1-point.y)*50+'%';
+    }
+  }
+
   function draw(time) {
     raf = 0;
-    if (!renderer || !root.isConnected || document.hidden ||
-        (app.hasAttribute('data-talking') && app.dataset.place!=='studio' && root.dataset.alignmentModel==='refined')) {
+    if (!renderer || !canvas.isConnected || document.hidden ||
+        (app.hasAttribute('data-talking') && !briefing)) {
       last = 0;
       return;
     }
@@ -669,9 +738,8 @@ globalThis.createCityView = function createCityView() {
     }
     const dt = last ? Math.min(.1, (time - last) / 1000) : 0;
     last = time;
+    if (briefing) return drawBriefing(time,width,height,dt);
     const active = preview ? previewPlaying : playing;
-    if (preview && active && !drag)
-      showcase.azimuth += dt * .036;
     advanceCamera(time);
     const tabletop = !preview && (tableLift!==null || root.closest('.playing[data-view="room"][data-place="studio"]'));
     positionCamera(width, height, tabletop);
@@ -726,7 +794,7 @@ globalThis.createCityView = function createCityView() {
       firstVehiclePosition:report.first,dronePosition:report.dronePosition?.join(',')||'',
       markers:markers.map(m=>m.text).join(' | ')};
     for(const key in stats) if(root.dataset[key]!==stats[key])root.dataset[key]=stats[key];
-    if (report.incidentMoving || alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && (preview || report.animated) || monitorCanvas?.isConnected)
+    if (report.incidentMoving || alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && report.animated || monitorCanvas?.isConnected)
       request();
   }
   function request() { if (!raf)
@@ -877,6 +945,7 @@ globalThis.createCityView = function createCityView() {
       if (!preview && cadFlightChanged) Object.assign(pose,overview());
       enableCadBasemap(!preview && Boolean(next.cadBasemap));
       onPick = pick;
+      if (preview) Object.assign(showcase,showcaseStart);
       if (wasPreview !== preview) {
         drag = null;
         last = 0;
@@ -911,7 +980,7 @@ globalThis.createCityView = function createCityView() {
       root.dataset.draft = String(!!next.draft);
       request();
     },
-    setOperation,
+    setOperation,showOnDesk,
     focusStation,
     scenePose(step){
       if(visual.scenario?.number!==step)return;

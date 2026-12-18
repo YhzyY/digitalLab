@@ -8,7 +8,7 @@ globalThis.cityExperiment = (() => {
   ];
   const purposeQuiz = {
     id:'purpose', title:'判断系统用途', multiple:true,
-    prompt:'根据测绘站提供的路口视频、水位观测和设施台账，这套数字孪生系统能直接支持哪些工作？',
+    prompt:'测绘站有路口视频、河道水位记录和设施台账。利用这些资料，数字孪生系统能帮助值班员完成哪些工作？',
     options:[purposes[0],purposes[1],['certainty','百分之百准确地预知下个月每一起交通事故的时间和地点'],purposes[2]],
     correct:purposes.map(([id])=>id),
     explanation:'路口视频、水位观测和设施台账分别支持交通监测、积水分析和设施管理。数字孪生可以预测事故风险，但驾驶人的临时决定等因素存在不确定性，无法准确预知未来的每一起事故。',
@@ -49,7 +49,7 @@ globalThis.cityExperiment = (() => {
     const questions = [
       {
         id:'plane', title:'确认平面坐标框架',
-        prompt:'要将三张图与我国现行国家基础地理数据叠加，建立平面坐标时应采用哪个大地坐标系？',
+        prompt:'要把三张图与我国现行的国家基础地理数据叠加，先要统一平面位置的参考基准。应采用哪个大地坐标系？',
         options:[
           ['beijing54','1954年北京坐标系'],
           ['xian80','1980西安坐标系'],
@@ -61,7 +61,7 @@ globalThis.cityExperiment = (() => {
       },
       {
         id:'height', title:'确认高程框架',
-        prompt:'要把河流水位、桥面和道路的高程统一到我国现行国家高程基准，应选用哪一项？',
+        prompt:'要比较河面、桥面和道路的高程，三者都要换算到我国现行的国家高程基准。这个基准是哪一个？',
         options:[
           ['yellow56','1956年黄海高程系'],
           ['national85','1985国家高程基准'],
@@ -104,13 +104,12 @@ globalThis.cityExperiment = (() => {
   function alignLakeReference() {
     const {x, z, level} = citySurveyMap.lake;
     const target = [x, -z, level];
-    // Teaching samples reproduce the horizontal and vertical offsets of the exercise.
-    const aligned = [[0,0,0], [3,4,0], [3,4,.8]].map(offset => {
-      const source = target.map((value, i) => value + offset[i]);
-      const translation = source.map((value, i) => target[i] - value);
-      return source.map((value, i) => value + translation[i]);
-    });
-    return {target, aligned};
+    // Known translations for these teaching sheets. A single lake cannot
+    // determine a general coordinate transformation or a vertical datum.
+    const shifts = [[0,0,0], [3,4,0], [3,4,.8]];
+    const sources = shifts.map(delta=>target.map((value,i)=>value+delta[i]));
+    const aligned = sources.map((point,n)=>point.map((value,i)=>value-shifts[n][i]));
+    return {target,sources,aligned};
   }
   const surveyKinds = { control: '控制点', check: '检查点' };
   const surveyLimit = 3;
@@ -119,6 +118,7 @@ globalThis.cityExperiment = (() => {
   const rtkBase=Object.freeze({X:-14,Y:-6,H:5});
   const poleHeight=2;
   const cm=value=>Number(value.toFixed(2)) || 0;
+  const mm=value=>Number(value.toFixed(3)) || 0;
   function groundHeight(elevation) {
     return elevation+(bankCrest-citySurveyMap.bankProfile(4)[4][1]);
   }
@@ -130,6 +130,25 @@ globalThis.cityExperiment = (() => {
       dX:cm(cm(x)-rtkBase.X),dY:cm(cm(-z)-rtkBase.Y),
       dH:cm(cm(groundHeight(elevation))+poleHeight-rtkBase.H),poleHeight:enteredHeight
     };
+  }
+  // Teaching limits on the difference between two independently initialized
+  // fixed solutions. The increments are on the project grid, not raw ECEF.
+  const rtkLimits={plane:.020,height:.030};
+  function evaluateRounds([a,b],enteredHeight) {
+    const distance=Math.hypot(a.dX-b.dX,a.dY-b.dY),vertical=Math.abs(a.dH-b.dH);
+    const accepted=distance<=rtkLimits.plane+1e-10 && vertical<=rtkLimits.height+1e-10;
+    const plane=mm(distance),height=mm(vertical);
+    const fix=accepted?{dX:mm((a.dX+b.dX)/2),dY:mm((a.dY+b.dY)/2),dH:mm((a.dH+b.dH)/2),poleHeight:enteredHeight}:null;
+    return {rounds:[a,b],plane,height,fix};
+  }
+  function simulateOccupation(point,enteredHeight=poleHeight) {
+    // Symmetric millimetre deviations preserve the centimetre field ledger
+    // when a session is restored or another step reads the same point.
+    const mean=simulateBaseline(point,enteredHeight);
+    const rounds=[-1,1].map(sign=>({
+      dX:mm(mean.dX+sign*.004),dY:mm(mean.dY-sign*.003),dH:mm(mean.dH+sign*.008)
+    }));
+    return evaluateRounds(rounds,enteredHeight);
   }
   function reduceBaseline({dX,dY,dH,poleHeight}) {
     return {X:cm(rtkBase.X+dX),Y:cm(rtkBase.Y+dY),H:cm(rtkBase.H+dH-poleHeight)};
@@ -433,7 +452,10 @@ globalThis.cityExperiment = (() => {
     }
     if (number <= 4) next.surveyPoints = [];
     if (number <= 3) delete next.referenceAnswers;
+    if (number <= 6) delete next.coverageAnswers;
     if (number <= 10) delete next.objectAssets;
+    if (number <= 11) delete next.inspectionBoxes;
+    if (number <= 14) delete next.cleaningAnswers;
     if (number <= 5) {
       delete next.flightSettings;
       delete next.appliedFlightSettings;
@@ -449,5 +471,5 @@ globalThis.cityExperiment = (() => {
     return next;
   }
 
-  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, purposeQuiz, materials, importedMaterials, referenceQuiz, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, rtkBase, poleHeight, simulateBaseline, reduceBaseline, surveyPointsInBounds, completeSurvey, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
+  return { migrateProgress, reorderObservations, resumeStationProgress, migrateProgressEntry, resetStepProgress, streamPose, modules, steps, times, purposes, purposeQuiz, materials, importedMaterials, referenceQuiz, referenceInputs, referenceTasks, alignLakeReference, surveyKinds, surveyLimit, rtkBase, poleHeight, simulateBaseline, reduceBaseline, rtkLimits, evaluateRounds, simulateOccupation, surveyPointsInBounds, completeSurvey, surveyRows, flightParameters, normalizeFlightSettings, planSurveyFlight, coverageSites, coverageCasesForBounds, alignmentControls, controlsCanLocate, qualityChecks, checkpointLimits, result, visual, previewVisual };
 })();

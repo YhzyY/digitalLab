@@ -103,7 +103,7 @@
 .coverage-instructions:empty { display: none; }
 
 .flight-capture { position: relative; isolation: isolate; overflow: hidden; }
-.flight-capture[aria-busy="true"], .flight-capture[data-imported] { opacity: 1; background: #e5eee6; color: #193e31; }
+.flight-capture[aria-busy="true"] { opacity: 1; background: #e5eee6; color: #193e31; }
 .flight-inspect {
   display: inline; border: 0; background: transparent; padding: 0 4px; color: #155bb4;
   font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;

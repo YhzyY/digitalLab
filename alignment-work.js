@@ -59,7 +59,7 @@ function mountReconstructionWork({body,city,bounds,controls,cameraView,retainedR
   const modelNote=document.createElement('div');
   modelNote.className='reconstruction-note';
   modelNote.hidden=true;
-  modelNote.innerHTML='<p><strong>三维模型已生成。</strong>放大看看树冠和窗户。航片自动拼接时，枝叶遮挡、玻璃反光都可能造成纹理错位。点击「AI修模」改善外观，下一步再用检查点验证精度。</p>';
+  modelNote.innerHTML='<p><strong>三维模型已生成！</strong>但放大看看树冠和窗户，会发现现在的模型略现粗糙。这是因为航片自动拼接时，枝叶遮挡、玻璃反光都可能造成纹理错位。点击「AI修模」改善下外观试试。</p>';
   refine.hidden=true;
   const meshActions=document.createElement('div');
   meshActions.className='reconstruction-actions';
@@ -609,7 +609,7 @@ function mountAlignmentWork({body,city,bounds,controls,completed,done,locked,leg
       record('stitched');
       showPins();
       if (usable) {
-        message('航片已拼接成稀疏点云。先选一个外业控制点，再点选点云中对应的位置，为模型标定真实坐标。','success');
+        message('航片已拼接成稀疏点云。请依次点击航拍图中的控制点标签和点云中与其对应的A、B、C点，完成对应点位的匹配连接，为模型标定真实坐标。','success');
         buttons.find(button=>!button.disabled)?.focus({preventScroll:true});
       }
     });

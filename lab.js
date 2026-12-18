@@ -168,11 +168,15 @@ function restore(earlierKey) {
       tasks: data.tasks || {}, bounds: data.bounds || null, pendingBounds: data.pendingBounds || null,
       purposeAnswer:cityExperiment.purposeQuiz.read(data.purposeAnswer),
       referenceAnswers:cityExperiment.referenceQuiz.read(data.referenceAnswers),
+      coverageAnswers:answers.length>=5 && data.coverageAnswers
+        ? cityAssessment.coverage.read(data.bounds || citySurveyMap.presets[answers[0]],data.coverageAnswers) : undefined,
+      cleaningAnswers:answers.length>=13 && data.cleaningAnswers ? cityAssessment.cleaning.read(data.cleaningAnswers):undefined,
       knowledge:cityAssessment.read(data.knowledge,answers.length+1),
       choices: data.choices && typeof data.choices === 'object' ? data.choices : {},
       active: data.active && typeof data.active === 'object' ? data.active : {},
       surveyPoints: cityExperiment.surveyPointsInBounds(data.surveyPoints, data.bounds),
       objectAssets:cityRegistry.normalize(data.objectAssets,data.bounds),
+      inspectionBoxes:answers.length>=10?cityInspection.readBoxes(data.inspectionBoxes):undefined,
       flightSettings: data.flightSettings, appliedFlightSettings: data.appliedFlightSettings,
       minute: Number.isInteger(data.minute) && data.minute >= 0 && data.minute < times.length ? data.minute : 0,
     };
@@ -282,14 +286,14 @@ function downloadResults() {
     task: steps[index].title,
     setting: steps[index].options.find(([id]) => id === answer)?.[1],
     points:assessment.rows[index].points, maxScore:assessment.rows[index].max,
-    quiz:cityAssessment.mark(index+1,session.knowledge?.[index+1])||undefined,
+    quiz:assessment.rows[index].coverage || assessment.rows[index].cleaning || cityAssessment.mark(index+1,session.knowledge?.[index+1],session)||undefined,
     ...(index===0 && session.purposeAnswer?.length ? {purposeQuiz:cityExperiment.purposeQuiz.grade(session.purposeAnswer,true)} : {}),
     ...(index===2 && session.referenceAnswers?.plane ? {referenceQuiz:cityExperiment.referenceQuiz.grade(session.referenceAnswers,true)} : {}),
     ...(index<10 ? {windows:times.map((time,minute)=>({
       time,...result(index+1,session.answers.slice(0,index+1),minute,session.surveyPoints),
     }))} : {tasks:session.tasks[index+1],observations:observations.evidence(index+1,session.tasks[index+1])}),
   }));
-  const data = JSON.stringify({ dataset: '滨水街区测绘实验', assessment, bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, ...(session.trafficCase?.dispatchedAt?{trafficResponse:{...session.trafficCase,vehicles:observations.collisionVehicles}}:{}), writtenReport:session.writtenReport, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
+  const data = JSON.stringify({ dataset: '滨水街区测绘实验', assessment, bounds: session.bounds, purposes: session.purposes || [], surveyMeasurements: cityExperiment.surveyRows(session.surveyPoints ?? []), flightSettings: session.appliedFlightSettings, objectAssets:session.objectAssets||[], inspectionBoxes:session.inspectionBoxes, streamTime:session.streamTime, datasets:session.answers.length>=16?observations.packages():undefined, fusion:session.answers.length>=16?observations.fusionResult(session.fusionJournal):undefined, ...(session.trafficCase?.dispatchedAt?{trafficResponse:{...session.trafficCase,vehicles:observations.collisionVehicles}}:{}), writtenReport:session.writtenReport, report:session.report?{...observations.replay(session.report.id,session.report.missing),...session.report}:undefined, evidence }, null, 2);
   const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   const link = document.createElement('a');
   link.href = url;
@@ -352,6 +356,17 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     !isCoverage || cityExperiment.coverageCasesForBounds(surveyBounds).includes(id)
   );
   const completed = new Set(isSources ? importedMaterials(session.tasks?.[number], done) : session.tasks?.[number] || []);
+  const coverageAnswers=isCoverage && cityAssessment.coverage.read(surveyBounds,session.coverageAnswers);
+  if(isCoverage && !done) {
+    // An unfinished pre-update draft can have accepted photos but no decisions.
+    for(const id of completed)if(cityAssessment.coverage.phase(id,coverageAnswers[id])!==2)completed.delete(id);
+  }
+  if(number===14 && !done) {
+    const {items}=cityAssessment.cleaning.grade(session.cleaningAnswers);
+    if(!items[0].complete || !items[1].complete)completed.delete('clean');
+    if(!items[2].complete)completed.delete('align');
+  }
+  const showingFlightImage = isFlight && done && completed.has('capture') && !isDirty();
   // An unfinished attempt may contain selections from the earlier two-reading exercise.
   if(number===19&&!done)for(const id of ['match','level','unknown'])completed.delete(id);
   const tasksDone = () => required.every(([id]) => completed.has(id)) &&
@@ -359,13 +374,13 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   let capturingFlight = false;
   const canApply = () => {
     if (scenario && done) return false;
-    if (locked || capturingFlight || !chosen) return false;
+    if (locked || showingFlightImage || capturingFlight || !chosen) return false;
     if (number === 17 && fireIncident?.phase !== 'finished') return false;
     if (number === 18 && trafficPhase !== 'finished') return false;
     if (number === 19 && floodPhase !== 'finished') return false;
     return isFlight || tasksDone();
   };
-  const applyText = () => saveAndAdvance ? '保存并记录任务' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '开始飞行采集' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
+  const applyText = () => isPhoto ? '确认监测区域' : number===15 ? '保存并记录任务' : saveAndAdvance ? '保存并记录' : scenario ? (done?'已保存':'保存本步结果') : isFlight ? '确认航拍飞行参数' : isCoverage ? '保存补采结果' : isDirty() ? '重新应用并更新场景' : '应用并更新场景';
   const waitModule = modules.find(item => progress + 1 >= item.start && progress + 1 <= item.end);
   const isPhoto = number === 1 && !blocked;
   const locked = Boolean(remote?.submission);
@@ -394,10 +409,10 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       ${isReport && !done ? '' : blocked ? `<div class="control-group"><p>完成前序任务后，就可以进入${module.name}。</p>
         <a class="button" href="${moduleLink(waitModule)}">继续第 ${progress + 1} 步 →</a></div>` :
         `<div class="control-group">
-          ${scenario || isPhoto || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
+          ${scenario || showingFlightImage || isPhoto || isReference || isFieldSurvey || isCoverage || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<label for="choice">${step.label}</label>
           <select id="choice"${locked ? ' disabled' : ''}></select>`}
           ${isReport ? '' : '<div id="workbench"></div>'}
-          ${(saveAndAdvance && done) || isReport || isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
+          ${(saveAndAdvance && done) || showingFlightImage || isReport || isReference || isFieldSurvey || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<button class="button${isFlight ? ' flight-capture' : ''}" id="apply" type="button"${canApply() ? '' : ' disabled'}>
             ${isFlight ? '<span class="source-fill" aria-hidden="true"></span><span data-flight-label>' + applyText() + '</span>' : applyText()}</button>`}
           ${isFlight ? '<div id="flight-status"></div>' : ''}
           ${isReport || isReference || isFieldSurvey || isFlight || isAlignment || isReconstruction || isQuality || isRegistry ? '' : `<p class="notice" role="status">${message || (showingDraft && !isFlight ? '浅红色表示方案预览。完成本步操作后即可应用。' : '')}</p>`}
@@ -461,7 +476,6 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       if(close)close.disabled=capturingFlight;
       if (isFlight) {
         button.querySelector('[data-flight-label]').textContent = capturingFlight ? '飞行采集中…' : applyText();
-        button.toggleAttribute('data-imported', !capturingFlight && done && !isDirty() && completed.has('capture'));
       } else button.textContent = applyText();
     }
   }
@@ -490,7 +504,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   function kit(body) {
     return { body, chosen, completed, record, signal, at, setMinute, visual: at(session.minute),
       paintFlight: footprints => city?.setFlightFootprints(footprints),
-      flightSettings,
+      flightSettings, showingFlightImage,
       statusHost: isFlight ? root.querySelector('#flight-status') : null,
       updateFlightSettings(settings) {
         flightSettings = session.flightSettings = settings;
@@ -503,6 +517,21 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       locked,
       photoUrl: () => citySurveyMap.orthophoto,
       done, map:mount,
+      cleaningAnswers:session.cleaningAnswers,
+      saveCleaning(answers){
+        if(done||locked||!mount.isConnected)return;
+        session.cleaningAnswers=answers;
+        const {items}=cityAssessment.cleaning.grade(answers);
+        if(items[0].complete && items[1].complete)record('clean',{persist:false});
+        if(items[2].complete)record('align',{persist:false});
+        save();
+      },
+      registerDevice(station,box){
+        if(locked || !mount.isConnected || completed.has('logged-'+station.id))return;
+        session.inspectionBoxes={...session.inspectionBoxes,[station.id]:box};
+        record('found-'+station.id,{persist:false});
+        record('logged-'+station.id);
+      },
       trafficCase:()=>session.trafficCase,
       saveTrafficCase(value){
         if(locked||done||!mount.isConnected)return;
@@ -511,7 +540,6 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       showTrafficPhase(phase){trafficPhase=phase;drawScene();updateApplyState();},
       pick:callback=>{pickScenario=callback;},
       focusStation,
-      focusedStation:()=>stationFocus?.id,
       floodDispatchTime:()=>session.floodDispatchAt,
       dispatchFlood(){
         if(locked||done||session.floodDispatchAt||!mount.isConnected)return;
@@ -571,14 +599,13 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       save();
     }
   });
-  let stepQuiz=taskQuiz?.phase==='brief'?taskQuiz:undefined;
+  let stepQuiz=['brief','dialogue'].includes(taskQuiz?.phase)?taskQuiz:undefined;
   if (isPhoto) {
     function resetScopeDraft() {
       session.pendingBounds = null;
       delete session.choices[1];
       completed.clear();
       session.tasks[1] = [];
-      stepQuiz.update();
       save();
       updateApplyState();
     }
@@ -593,12 +620,11 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         session.active[module.id] = 1;
         session.tasks[1] = ['bounds'];
         save();
-        render('测区已圈定。应用后，后续模型将按此边界生成。');
+        render('测区已圈定。确认后，后续模型将按此边界生成。');
       }
     });
     stepQuiz=mountPurposeQuiz({
       root, body:root.querySelector('#workbench'), done, locked, answer:session.purposeAnswer,
-      hasScope:()=>completed.has('bounds') && citySurveyMap.valid(session.pendingBounds || session.bounds),
       saveChoice(selected) {
         session.purposeAnswer=selected;
         session.purposes=cityExperiment.purposeQuiz.applied(selected);
@@ -606,7 +632,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         updateApplyState();
       }
     });
-  } else if (!blocked && !isReport && !isSources && !isReference && !isFieldSurvey && !isCoverage) {
+  } else if (!blocked && !isReport && !isSources && !isReference && !isFieldSurvey && !isCoverage && !showingFlightImage) {
     city ??= createCityView();
     city.root.hidden = false;
     mount.append(city.root);
@@ -639,14 +665,14 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
   if (isFieldSurvey) {
     fieldSurvey=mountFieldSurvey({
       root, mount, body:root.querySelector('#workbench'), plan:stationGame.basePlan(), goal:game.fieldGoal,
-      bounds:surveyBounds, points:surveyPoints, done:done && completed.has('control'), locked,
+      bounds:surveyBounds, points:surveyPoints, done:done && completed.has('control'), locked, saved:completed.has('control'),
       savePoints(points) {
         surveyPoints = session.surveyPoints = points;
         save();
       },
       finish() {
-        record('control', {persist:false});
-        applyStep();
+        record('control');
+        reviewStep();
       },
     });
   }
@@ -654,6 +680,12 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     mountCoverageReview({
       mount, body: root.querySelector('#workbench'), bounds: surveyBounds, completed, record,
       flightChoice: session.answers[4], flightSettings: appliedFlight,
+      answers:coverageAnswers,
+      saveAnswers(answers) {
+        if(done || locked || !mount.isConnected)return;
+        session.coverageAnswers=answers;
+        save();
+      },
       readOnly: done || locked,
     });
   }
@@ -686,6 +718,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     });
   } else if (isQuality) {
     mountQualityWork({
+      mount,showGoal:()=>game.fieldGoal(null,'查看三处检查点的误差和质检结论'),
       body:root.querySelector('#workbench'),city,bounds:surveyBounds,cameraView,retainedResult,completed,done,locked,record,
       controls:cityExperiment.alignmentControls(surveyPoints,surveyBounds,session.answers[3]),
       checks:cityExperiment.qualityChecks(session.answers,surveyPoints,surveyBounds),
@@ -777,6 +810,9 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     render();
     root.querySelector('#choice')?.focus();
   });
+  function reviewStep() {
+    taskQuiz.open(()=>{if(mount.isConnected) applyStep();});
+  }
   async function applyStep(registrySelection,advanceOnClose=false) {
     if (!canApply() || !step.options.some(([id]) => id === chosen)) return;
     if (taskQuiz && taskQuiz.pending()) {
@@ -831,7 +867,10 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       delete session.writtenReport;
       if (number < 4) session.surveyPoints = [];
       if (number < 3) delete session.referenceAnswers;
+      if (number < 6) delete session.coverageAnswers;
       if (number < 10) delete session.objectAssets;
+      if (number < 11) delete session.inspectionBoxes;
+      if (number < 14) delete session.cleaningAnswers;
       if (number < 5) {
         delete session.flightSettings;
         delete session.appliedFlightSettings;
@@ -855,12 +894,42 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     stepClock = { step: number, startedAt: Date.now() };
     if(advanceOnClose && (saved || remote))return visitTask(number+1);
     render(isReference || isFieldSurvey || isFlight || isAlignment ? '' : isCoverage ? '测区内的补采结果已保存。' : isSources ? '三份资料已应用到本次工程。' : '已应用。查看三维场景中的变化。', {keepReconstruction:isReconstruction||isQuality||isRegistry,registrySelection:isRegistry?registrySelection:null,finished:!done || resetLater ? number : 0});
-    root.querySelector(isFlight ? '[data-use="close-tablet"]' : isQuality ? '.quality-report-link' : '#apply')
+    root.querySelector(isFlight ? '[data-use="close-tablet"]' : isQuality ? '[data-quality-next]' : '#apply')
       ?.focus({preventScroll:isReconstruction||isQuality||isRegistry});
   }
   root.querySelector('#apply')?.addEventListener('click', applyStep);
   if (!blocked) stationGame.prepare(number,session.tasks[11]);
   game.mount({finished: saved ? finished : 0, city, surveyBounds, fieldSurvey, stepQuiz,
+    surveyPoints,
+    showModel(host,previous,signal) {
+      const area=previous<11 ? surveyBounds : cityInspection.viewBounds(surveyBounds,previous>=12);
+      // The report has no map of its own, including when opened from a saved attempt.
+      if (isReport) {
+        city ??= createCityView();
+        city.update({stage:previous,answers:view.slice(0,previous),bounds:area,useRefinedModel:true},null);
+        city.mountRefinedModel({bounds:area,controls:cityExperiment.alignmentControls(surveyPoints,surveyBounds,session.answers[3])});
+      }
+      const prior=previous>=11 ? {
+        number:previous,tasks:session.tasks,
+        floodPhase:previous===19?'finished':null,floodDispatchAt:session.floodDispatchAt,
+        floodEvent:observations.floodEvent,fireEvent:observations.fireEvent,
+      } : null;
+      let marks=[];
+      if (previous===7 || previous===9) {
+        marks=surveyPoints.filter(p=>p.kind===(previous===7?'control':'check'))
+          .map(({x,z,kind})=>({position:[x,citySurveyMap.surveySurface(x,z).elevation,z],kind}));
+      } else if (previous===10) {
+        const ids=new Set((session.objectAssets||[]).map(item=>item.id));
+        marks=cityRegistry.objects(area).filter(item=>ids.has(item.id))
+          .map(({x,y,z,h})=>({position:[x,y+h,z],kind:'registered'}));
+      } else if (previous>=11) {
+        marks=cityInspection.rows(new Set(session.tasks[11])).map(site=>({
+          position:site.kind==='alarm'?site.anchor:site.position,
+          kind:previous>=13?'online':'registered',
+        }));
+      }
+      return city?.showOnDesk(host,previous,area,prior,marks,signal);
+    },
     story: {
       intro:number===1 && !progress && !scopePending && !session.purposeAnswer?.length,
       resume:!previousStep,
@@ -870,7 +939,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     },
     leaveTablet(putAway) {
       if(capturingFlight || !mount.isConnected)return;
-      if(isReport)return putAway();
+      if(isReport || (number===15 && taskQuiz?.pending()))return putAway();
       if(done && !isDirty() && (!isFlight || completed.has('capture')))return visitTask(number+1);
       // Closing may commit an already finished task, never trigger a capture
       // or bypass a required operation.
@@ -879,11 +948,15 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       }
       return putAway();
     },
+    resumeReview:(isSources || isFieldSurvey) && !locked && !done && tasksDone() ? reviewStep : null,
     collectMaterials() {
       if (!isSources || locked || done || !mount.isConnected) return;
-      // One hand-in with the original three material ids for progress and assessment.
-      for (const [id] of cityExperiment.materials) record(id, {persist:false});
-      applyStep();
+      // Persist the returned folder separately from the graded step.
+      if (!tasksDone()) {
+        for (const [id] of cityExperiment.materials) record(id, {persist:false});
+        save();
+      }
+      reviewStep();
     }
   });
   root.querySelector('#export')?.addEventListener('click', downloadResults);

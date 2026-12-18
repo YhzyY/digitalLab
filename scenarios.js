@@ -62,6 +62,12 @@ globalThis.cityScenarios = (function forStartTime(time,legacyFlood=false) {
     const dispatchedAt=value.stage==='evidence'&&validDispatch(value.dispatchedAt)?value.dispatchedAt:undefined;
     return {stage:value.stage,...(dispatchedAt?{dispatchedAt}:{})};
   }
+  // A single stopped-queue snapshot, separate from the three earlier speed windows.
+  const stoppedLanes=[
+    [1,1.325,['K528','S936','P167','Q803','B562','T428']],
+    [1,3.975,['E973','R519','L392','H678','V259','C847']],
+    [-1,-1.325,['U526','K913','M365','F108','D769','W402']],
+  ].map(([direction,offset,plates])=>({direction,offset,vehicles:plates.map(code=>({plate:'鄂A·'+code,speed:0}))}));
   const collisionVehicles=[
     {plate:'鄂A·J601',maneuver:'直行车辆',photo:'collision-straight.jpg',distance:30,seconds:4},
     {plate:'鄂A·J602',maneuver:'转弯车辆',photo:'collision-turn.jpg',distance:12,seconds:4},
@@ -276,5 +282,5 @@ globalThis.cityScenarios = (function forStartTime(time,legacyFlood=false) {
   }
   const weights=[6,4,4,4,3,5,4,3,4,4,5,4,3,15,5,5,4,4,4,10];
   return {forStartTime,forAttempt,legacyFlood,floodReadings,floodPhases,floodResponse,validTime,baseTime,atMinute,sites,stationById,fireEvent,floodEvent,bankGround,depthAtBank,readingText,vehicles,fields,windows,speedWindows,trafficDraft,steps,criteria,weights,rubric,evidence,clean,sampleReview,packages,replay,judge,validateReport,
-    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult,fireReadings,firePhases,fireResponse,validDispatch,trafficResponse,trafficPhases,collisionVehicles,normalizeTrafficCase};
+    fusionSources,normalizeFusionJournal,fusionRecords,sourceDiary,positionText,fusionResult,fireReadings,firePhases,fireResponse,validDispatch,trafficResponse,trafficPhases,stoppedLanes,collisionVehicles,normalizeTrafficCase};
 })();

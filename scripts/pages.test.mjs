@@ -159,13 +159,18 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   assert.notEqual((await session(bob)).attempt.originId,originId);
   assert.equal((await post('progress',data,bob)).status,409);
   assert.equal((await post('submit')).status,400);
-  // Work through the normal progress API. Only the data-cleaning question is wrong.
+  // Work through the normal progress API. All three data-cleaning choices need correction.
   let stored=returning.attempt;
   for (const {number:n,options} of cityExperiment.steps.slice(1,19)) {
     t.mock.timers.tick(6500);
     const work=stored.draft;
     const question=cityAssessment.bank[n];
-    if(question)work.knowledge[n]=n===14?'A':question.correct;
+    if(question)work.knowledge[n]=question.correct;
+    if(n===14)work.cleaningAnswers={temperature:['zero','previous'],duplicate:['both','first'],time:['arrival','second']};
+    if(n===6)work.coverageAnswers={bank:{problem:['shade'],method:['bank']},corner:{problem:['occlusion'],method:['corner']},glare:{problem:['glare'],method:['glare']}};
+    if(n===10)work.objectAssets=[{id:'B-39',kind:'building',name:'东岸居民楼',usage:'住宅',floors:5},
+      {id:'BR-03',kind:'bridge',name:'临江桥',speed:30}];
+    if(n===11)work.inspectionBoxes=Object.fromEntries(cityInspection.stations.map(({id,hotspot:[x,y,w,h]})=>[id,{x,y,w,h}]));
     if(n===3)work.referenceAnswers={plane:'cgcs2000',height:'national85'};
     if(n===4)work.surveyPoints=[['control',-112,-70],['control',70,-48],['control',45,85],
       ['check',70,35],['check',-115,29],['check',-112,-60]].map(([kind,x,z])=>({kind,x,z}));
@@ -207,8 +212,11 @@ test('production entry, private progress, resume, refresh, submit reconciliation
   assert.equal(submitted.steps.length,20);
   assert.equal(submitted.status,1);
   assert.equal(submitted.score,97);
+  assert.equal(submitted.steps[9].score,4);
+  assert.equal(submitted.steps[10].score,5);
+  assert.equal(submitted.steps[10].ext_data.inspection.stationIds.length,5);
   assert.equal(submitted.steps[13].score,12);
-  assert.deepEqual(submitted.ext_data,{knowledgeScore:27,practiceScore:60,reportScore:10});
+  assert.deepEqual(submitted.ext_data,{knowledgeScore:26,practiceScore:61,reportScore:10});
   assert.equal(JSON.stringify(submitted).includes('data:image/jpeg'),false);
   assert.ok(submitted.steps.every((s,i)=>s.seq===i+1 && s.remarks && s.evaluation.length<=200 &&
     s.endTime-s.startTime===s.timeUsed*1000 &&

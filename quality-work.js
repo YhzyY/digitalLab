@@ -2,9 +2,10 @@
 
 function makeQualityReportImage(table) {
   const canvas=document.createElement('canvas');
-  canvas.width=960;
-  canvas.height=98+table.tBodies[0].rows.length*106;
+  canvas.width=1920;
+  canvas.height=2*(98+table.tBodies[0].rows.length*106);
   const ctx=canvas.getContext('2d');
+  ctx.scale(2,2);
   ctx.fillStyle='#fffefa';
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.textBaseline='middle';
@@ -12,7 +13,7 @@ function makeQualityReportImage(table) {
   const family='"PingFang SC", "Microsoft YaHei", sans-serif';
   ctx.font='700 25px '+family;
   ctx.fillStyle='#234b3d';
-  ctx.fillText(table.caption.textContent,24,27);
+  ctx.fillText('质检报告　/　'+table.caption.textContent,24,27);
   [...table.rows].forEach((row,index)=>{
     const y=index?98+(index-1)*106:55;
     ctx.fillStyle=index%2?'#f9faf5':'#eaf2e9';
@@ -27,7 +28,7 @@ function makeQualityReportImage(table) {
   return canvas.toDataURL('image/png');
 }
 
-function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedResult,refined,completed,done,locked,record,finish}) {
+function mountQualityWork({body,mount,showGoal,city,bounds,controls,checks,cameraView,retainedResult,refined,completed,done,locked,record,finish}) {
   const layer=document.createElement('div');
   layer.className='alignment-targets quality-markers';
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -36,18 +37,16 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
   const passed=checks.length===3&&checks.every(({plane,height})=>plane<=planeLimit&&height<=heightLimit);
   body.innerHTML=`<p class="quality-status" role="status"></p>
     <table class="field-record quality-table"><caption>检查点量测记录（坐标单位 m）</caption>
-      <thead><tr><th scope="col">检查点</th><th scope="col">实测真实坐标</th><th scope="col">模型量测坐标</th><th scope="col">误差</th></tr></thead>
+      <thead><tr><th scope="col">检查点</th><th scope="col">外业实测坐标</th><th scope="col">模型量测坐标</th><th scope="col">误差</th></tr></thead>
       <tbody></tbody>
     </table>
     <div class="quality-report-actions">
       <button class="button" type="button" data-quality-generate disabled>生成质检报告</button>
-      <a class="quality-report-link" aria-haspopup="dialog" hidden>质检报告</a>
       <button class="button" type="button" data-quality-next hidden>下一步</button>
     </div>`;
   const table=body.querySelector('table');
   const status=body.querySelector('.quality-status');
   const generate=body.querySelector('[data-quality-generate]');
-  const link=body.querySelector('.quality-report-link');
   const next=body.querySelector('[data-quality-next]');
   const rows=checks.map(({field,model,plane,height},index)=>{
     const line=table.tBodies[0].insertRow();
@@ -91,7 +90,7 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
     for (const {marker} of rows) marker.disabled=!sceneReady||locked||marker.hasAttribute('data-measured')||marker.hasAttribute('aria-busy');
     generate.disabled=locked||initialReport||rows.length!==3||measured!==3;
     status.textContent=rows.length!==3?'请返回第 4 步核对三个外业检查点。':
-      measured===3?'':`请点选模型中的检查点，记录模型量测坐标（已量测 ${measured} / 3）`;
+      measured===3?'':`点选模型中的检查点标签，记录模型量测坐标（已量测 ${measured} / 3）`;
   }
   for (const row of rows) {
     if (initialReport||completed.has(row.id)) {
@@ -140,61 +139,38 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
     } finally { card.remove(); }
   }
 
-  function showReport(image) {
-    table.hidden=generate.hidden=true;
-    link.href=image;
-    link.hidden=next.hidden=false;
+  function showReport() {
+    next.hidden=false;
+    generate.hidden=status.hidden=true;
+    const report=document.createElement('figure');
+    report.className='quality-report';
+    const image=document.createElement('img');
+    image.alt='质检报告';
+    image.src=makeQualityReportImage(table);
+    const outcome=document.createElement('figcaption');
+    outcome.setAttribute('role','status');
+    outcome.className='quality-result';
+    outcome.dataset.passed=String(passed);
+    outcome.textContent=(passed?'三处检查点均通过':'存在超限检查点，请复核')+
+      '　·　实验限差　平面 '+(planeLimit*100)+' cm　高程 '+(heightLimit*100)+' cm';
+    report.append(image,table,outcome);
+    mount.append(report);
+    if (body.closest('[data-view="tool"]')) showGoal();
   }
   next.onclick=finish;
-  link.onclick=event=>{
-    event.preventDefault();
-    const dialog=document.createElement('dialog');
-    dialog.className='device-dialog quality-report-dialog';
-    dialog.setAttribute('aria-label','质检报告');
-    dialog.innerHTML=`<button class="dialog-close" type="button">关闭 ×</button>
-      <img alt="质检报告中的三处检查点坐标与误差记录">
-      <p class="quality-result" role="status"></p>`;
-    dialog.querySelector('img').src=link.href;
-    const outcome=dialog.querySelector('.quality-result');
-    outcome.dataset.passed=String(passed);
-    outcome.textContent=passed?'质检合格，符合1:500精度规范':'质检未通过，请复核模型位置和高程。';
-    dialog.querySelector('button').onclick=()=>dialog.close();
-    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-    document.body.append(dialog);
-    dialog.showModal();
-  };
-  generate.onclick=async()=>{
+  generate.onclick=()=>{
     if (generate.disabled) return;
     generate.disabled=true;
-    generate.setAttribute('aria-busy','true');
-    const image=makeQualityReportImage(table);
-    if (!reduced) {
-      const source=table.getBoundingClientRect(), target=generate.getBoundingClientRect();
-      const snapshot=document.createElement('img');
-      snapshot.className='quality-report-snapshot';
-      snapshot.alt='';
-      snapshot.src=image;
-      Object.assign(snapshot.style,{left:source.left+'px',top:source.top+'px',width:source.width+'px',height:source.height+'px'});
-      document.body.append(snapshot);
-      try {
-        await snapshot.animate([
-          {opacity:0,transform:'scale(.98)'},
-          {opacity:1,transform:'scale(1)',offset:.28},
-          {opacity:0,transform:`translate(${target.right+24-source.left}px,${target.top-source.top}px) scale(.16)`},
-        ],{duration:720,easing:'ease-in-out',fill:'forwards'}).finished;
-      } finally { snapshot.remove(); }
-    }
-    if (!body.isConnected) return;
-    generate.removeAttribute('aria-busy');
     record('residuals');
-    showReport(image);
-    link.focus({preventScroll:true});
+    showReport();
+    next.focus({preventScroll:true});
   };
-  if (initialReport&&rows.length===3) showReport(makeQualityReportImage(table));
+  if (initialReport&&rows.length===3) showReport();
   refresh();
 
   const scene=city.mountAlignment({bounds,controls,cameraView,retainedResult,refined,reuseProduct:true,overlays:[layer],
     updateSequence(_,project) {
+      if (!next.hidden) return false;
       const placed=[];
       for (const {field,marker} of rows) {
         const [x,y,visible]=project({x:field.x,y:field.elevation+.14,z:field.z});
@@ -215,7 +191,7 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
     if (!body.isConnected) return;
     sceneReady=ready;
     refresh();
-    if (!ready) status.textContent='暂时无法打开三维模型。请刷新页面后重试。';
+    if (!ready && !initialReport) status.textContent='暂时无法打开三维模型。请刷新页面后重试。';
   }
   if (retainedResult) activate(true);
   else if (scene) {

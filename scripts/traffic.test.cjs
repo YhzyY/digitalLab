@@ -90,8 +90,14 @@ test('the intersection drill holds its queue, admits the patrol and releases the
   assert.equal(incident.update(view,start).queue.length,0);
   assert.ok(outline.visible);
   view.trafficPhase='detail';
-  const stopped=incident.update(view,start).queue.map(c=>c.x);
+  const queue=incident.update(view,start).queue;
+  const stopped=queue.map(c=>c.x);
   assert.equal(stopped.length,18);
+  const observed=cityScenarios.stoppedLanes.flatMap(lane=>lane.vehicles);
+  assert.equal(new Set(observed.map(car=>car.plate)).size,18);
+  assert.deepEqual(queue.map(car=>car.plate),observed.map(car=>car.plate));
+  assert.ok(observed.every(car=>car.speed===0));
+  assert.deepEqual(incident.update(view,start+1000).queue.map(c=>c.x),stopped);
   const patrol=scene.getObjectByName('traffic-police');
   assert.equal(patrol.visible,false);
   view.trafficCase={stage:'evidence',dispatchedAt:start};

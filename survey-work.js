@@ -67,10 +67,8 @@ globalThis.surveyWork = (() => {
   }
 
   // Keep one cropped canvas for both the controller and its enlarged view.
-  function showFlightImage(ui,bounds,summary) {
+  function showFlightImage(ui,bounds) {
     const preview=element('figure',ui.map,undefined,'flight-preview');
-    const city=ui.map.querySelector('.interactive-city');
-    if(city)city.hidden=true;
     const feedback=element('p',preview,'正在加载测区航拍图…');
     feedback.setAttribute('role','status');
     const inspect=action(ui.status,'检查图像',()=>{
@@ -110,15 +108,18 @@ globalThis.surveyWork = (() => {
       action(feedback,'重新加载',()=>{feedback.textContent='正在加载测区航拍图…';image.src=ui.photoUrl(0);});
     };
     image.src=ui.photoUrl(0);
-    return ()=>{
-      preview.remove();
-      if(city)city.hidden=false;
-      summary.textContent='蓝框表示照片图幅，颜色越深，影像重叠越多。';
-    };
   }
 
   function flight(ui) {
-    const {flightParameters, normalizeFlightSettings} = cityExperiment;
+    const {flightParameters, normalizeFlightSettings, planSurveyFlight} = cityExperiment;
+    const bounds = ui.visual.bounds || citySurveyMap.extent;
+    if (ui.showingFlightImage) {
+      const {passes,footprints}=planSurveyFlight(bounds,ui.chosen,ui.flightSettings);
+      ui.hint('查看航拍成果，点平板右上角的 × 进入下一步。');
+      ui.say('已采集 '+passes.length+' 条航带、'+footprints.length+' 幅模拟影像。 ');
+      showFlightImage(ui,bounds);
+      return;
+    }
     const form = element('div',ui.main,undefined,'flight-parameters');
     const inputs = flightParameters.map(({id,label,unit,min,max,best}) => {
       const row = element('div',form,undefined,'flight-parameter');
@@ -143,31 +144,20 @@ globalThis.surveyWork = (() => {
       refresh();
       return [id,input];
     });
-    const bounds = ui.visual.bounds || citySurveyMap.extent;
     const readSettings = () => normalizeFlightSettings(Object.fromEntries(inputs.map(([id,input])=>[id,input.valueAsNumber])));
     function draw() {
-      const plan = cityExperiment.planSurveyFlight(bounds,ui.chosen,readSettings());
-      ui.paintFlight(plan.footprints);
-      return plan;
+      ui.paintFlight(planSurveyFlight(bounds,ui.chosen,readSettings()).footprints);
     }
-    let leavePreview;
     for (const [,input] of inputs) {
       input.addEventListener('input',() => {
-        leavePreview?.();
-        leavePreview=null;
         ui.updateFlightSettings(readSettings());
         draw();
-        if (ui.chosen) ui.say('参数已调整，请按新参数飞行采集。');
+        hint.textContent='参数已调整。蓝框表示照片图幅，颜色越深，影像重叠越多。';
       });
       input.addEventListener('change',ui.saveFlightSettings);
     }
-    const captured=ui.completed.has('capture');
-    const summary=ui.hint(captured?'查看航拍成果，点平板右上角的 × 进入下一步。':'蓝框表示照片图幅，颜色越深，影像重叠越多。');
-    const {passes,footprints}=draw();
-    if(captured) {
-      ui.say('已采集 '+passes.length+' 条航带、'+footprints.length+' 幅模拟影像。 ');
-      leavePreview=showFlightImage(ui,bounds,summary);
-    }
+    const hint=ui.hint('蓝框表示照片图幅，颜色越深，影像重叠越多。');
+    draw();
   }
 
   function registry(ui) {

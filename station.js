@@ -17,11 +17,11 @@ globalThis.stationGame = (() => {
     ['field','沿岸巡检','沿街区寻找五台感知设备','查看巡检平板','点选地点，在现场框出设备'],
     ['field','空间配准','为每台设备找到观测对象','核对设备','选设备，再点对应的空间对象'],
     ['console','数据接收台','接通五台设备的观测信号','接收观测','查看读数与路口实况'],
-    ['console','数据工作站','查清数据重复和缺失的原因','核对数据','清洗采样记录并统一时间'],
+    ['console','数据工作站','查清数据重复和缺失的原因','核对数据','选择处理方式，逐项确认清洗结果'],
     ['console','路口监控室','从画面中提取车辆信息','查看视频','选择车辆，复核画面和识别结果'],
     ['console','城市联调台','把三类数据汇入同一街区','汇入数据','按地点和时间核对数据来源'],
     ['console','消防值守','东岸楼内传来异常信号','核实火警','核查温感和烟雾记录，模拟处置'],
-    ['console','交通值守','公园东南路口车流停滞','查看路口','回看事故和三个时段的车速'],
+    ['console','交通值守','公园东南路口车流停滞','查看路口','对照车速和监控画面，核实拥堵'],
     ['console','汛期值守','核实西岸积水范围','回放水位','读取水位过程线，核查岸面高差'],
     ['console','测绘站交班','把今天的工作记入实验报告','打开实验报告','整理测绘、融合与研判依据']
   ];
@@ -69,7 +69,7 @@ globalThis.stationGame = (() => {
         <h2>数字孪生城市虚拟仿真实验</h2>
         <p>你是滨河测绘站的值班工程师。亲手测绘窗外的街区，让观测数据进入沙盘，再用它处理火警、拥堵和积水。</p>
         ${modules.map(m=>`<h3>${m.name}</h3><p>${m.description}</p>`).join('')}
-        <p>20 道知识题共 30 分，实验操作 60 分，报告完整性 10 分。每题点“提交答案”后计分，可查看解析。报告交班前可核对各步成绩。</p>
+        <p>知识判断 29 分，实验操作 61 分，报告完整性 10 分。航片核查按首次确认计分。楼栋和桥梁挂接齐全得 3 分，现场每框对一台设备得 1 分。交班前可核对各步成绩。</p>
         <p>${remote?'已接入实验空间，按学生账号保存进度。':'本校实验，进度自动保存在当前浏览器。'}</p>
         ${progress?'<button type="button" class="ink-link" id="restart">从空场景重做</button>':''}
       </dialog></main>`;
@@ -95,7 +95,7 @@ globalThis.stationGame = (() => {
     const same = +root.dataset.step===number && root.classList.contains('playing');
     const view = blocked ? 'blocked' : same && root.dataset.view==='tool' ? 'tool' : 'room';
     const signal=reset(root,'station playing',number,view,place);
-    let motion, collect, survey, quiz, pendingCheck=0, boardTimer;
+    let motion, collect, survey, quiz, archiveReview=false, pendingCheck=0, boardTimer;
     signal.addEventListener('abort',()=>clearTimeout(boardTimer),{once:true});
     function showBoardAfterPause(){
       pendingCheck=number;
@@ -156,13 +156,21 @@ globalThis.stationGame = (() => {
     if(saveWarning){find('.save').hidden=false;find('.save').textContent=saveWarning;}
     const tip = find('.objective span');
     const prompt=find('.scene-e');
-    const toolHint=()=>number===5 && find('.flight-preview')?'核对测区航片，关闭平板继续':workHint;
+    function reviewArchive() {
+      archiveReview=true;
+      tip.textContent='三张图纸已归档，完成资料复盘';
+      prompt.lastChild.textContent='资料复盘';
+      use('interact').setAttribute('aria-label','资料复盘');
+      collect();
+    }
+    const toolHint=()=>number===9 && find('.quality-report')?'查看三处检查点的误差和质检结论':number===5 && find('.flight-preview')?'核对测区航片，关闭平板继续':workHint;
     async function move(enter,finish=false){
       if(blocked || root.dataset.travel || (root.dataset.view==='tool')===enter) return;
       const desk=find('.workspace');
       desk.inert=true;
       const prior=motion?.before?.();
       if (enter) root.dataset.view='tool';
+      else if(number===18)desk.querySelector('.traffic-footage video')?.pause();
       if (motion) {
         root.dataset.travel=enter?'enter':'leave';
         const controls=root.querySelectorAll('.scene-hud button:not([data-use=home])');
@@ -183,7 +191,7 @@ globalThis.stationGame = (() => {
         // The folder has reached the cabinet. Re-reading it never re-scores the step.
         if(finish){
           if(progress>=number)showBoardAfterPause();
-          else collect();
+          else reviewArchive();
         }
         return;
       }
@@ -198,7 +206,10 @@ globalThis.stationGame = (() => {
     }
     const putAway=()=>root.dataset.field ? survey.returnToDesk() : move(false);
     const engage=()=>quiz?.pending()?quiz.open(()=>move(true)):move(true);
-    const act=()=>{if(!pendingCheck || number!==2)engage();};
+    const act=()=>{
+      if (archiveReview) return collect();
+      if (!pendingCheck || number!==2) engage();
+    };
     function shortcut(e,surveyBounds){
       if(root.inert||e.defaultPrevented||e.repeat||e.altKey||e.metaKey||e.ctrlKey||root.dataset.travel||document.querySelector('dialog[open]'))return;
       const key=e.key.toLowerCase(), mode=root.dataset.view;
@@ -221,7 +232,7 @@ globalThis.stationGame = (() => {
       } else return;
       e.preventDefault();
     }
-    function mount({finished,city,surveyBounds,collectMaterials,fieldSurvey,stepQuiz,story,leaveTablet}){
+    function mount({finished,city,surveyBounds,surveyPoints,showModel,resumeReview,collectMaterials,fieldSurvey,stepQuiz,story,leaveTablet}){
       survey=fieldSurvey;
       quiz=stepQuiz;
       const desk = find('.workspace');
@@ -240,7 +251,7 @@ globalThis.stationGame = (() => {
       // Only the framed workspace is a tablet. Desk paper, scale models and the
       // archive have their own camera and exit controls.
       if(!blocked && !root.dataset.surface) {
-        desk.insertAdjacentHTML('beforeend',tool('close','关闭平板，完成本步后进入下一步','close-tablet'));
+        desk.insertAdjacentHTML('beforeend',tool('close',number===20?'关闭实验报告':'关闭平板，完成本步后进入下一步','close-tablet'));
         use('close-tablet').onclick=()=>leaveTablet(putAway);
       }
       if(place==='aerial' && !blocked) {
@@ -266,25 +277,49 @@ globalThis.stationGame = (() => {
       use('interact').onclick=act;
       prompt.onclick=act;
       document.addEventListener('keydown',event=>shortcut(event,surveyBounds),{signal});
-      if (!blocked) organiseTools(number,desk);
-      const promptQuiz=()=>{if(quiz?.pending())engage();};
+      const promptQuiz=()=>{
+        if (resumeReview && number===2) reviewArchive();
+        else if (resumeReview) resumeReview();
+        else if (quiz?.pending()) engage();
+        else if (number===20 && !blocked && !finished) move(true);
+      };
+      function brief(options,after) {
+        if (root.hasAttribute('data-talking')) return;
+        const visit=new AbortController();
+        signal.addEventListener('abort',()=>visit.abort(),{once:true,signal:visit.signal});
+        const table=stationStory.show(root,number,{...options,quiz:quiz?.phase==='dialogue'?quiz:null},()=>{
+          visit.abort();
+          after();
+        });
+        if (!table) return; // This conversation was already finished before reload.
+        const previous=Math.min(progress,number-1);
+        table.dataset.previous=previous;
+        if (previous>=7) {
+          const model=document.createElement('div');
+          model.className='talk-model';
+          table.append(model);
+          if (showModel(model,previous,visit.signal)) return;
+          model.remove();
+        }
+        layBriefing(table,previous,surveyBounds,surveyPoints,stepQuiz?.sheet,visit.signal);
+      }
       const replay=use('replay');
       replay.hidden=blocked;
       replay.onclick=()=>{
         book.close();
-        stationStory.show(root,number,{...story,key:null,intro:number===1},()=>use('guide').focus({preventScroll:true}));
+        brief({...story,key:null,intro:number===1},()=>number===20 ? move(true) : use('guide').focus({preventScroll:true}));
       };
       if(number===steps.length && finished===number){
-        stationStory.show(root,number,{closing:true},()=>board(finished));
+        brief({closing:true},()=>board(finished));
       } else if(!blocked && !same && !finished) {
-        stationStory.show(root,number,story,promptQuiz);
+        brief(story,promptQuiz);
       } else promptQuiz();
       if(city?.root.isConnected)city.requestFrame();
       if(number===5 && progress>=5){
         // The newly captured orthophoto should stay visible until the student leaves.
         pendingCheck=finished===5?5:0;
       } else if(finished && finished===number && progress>=finished && !root.hasAttribute('data-talking')){
-        if (number===2 || number===8) showBoardAfterPause();
+        if (number===8) showBoardAfterPause();
         else board(finished);
       }
     }
@@ -396,6 +431,67 @@ globalThis.stationGame = (() => {
     prop.innerHTML=`<canvas></canvas><div class="paper-roll"></div><div class="draft-pencil"></div><div class="draft-rule"></div>`;
     paintPlan(prop.firstChild,n===1?null:bounds);
   }
+  // All desk prints use the same survey coordinates as the operating tools.
+  function layBriefing(table,previous,bounds,points,sheet,signal){
+    const paper=document.createElement('div');
+    paper.className='desk-prop';
+    table.append(paper);
+    fitSurface(paper,[[604,465],[1164,484],[1206,659],[319,602]],signal);
+    if (previous===2 && sheet) {
+      paper.classList.add('talk-plans');
+      for(const [id] of cityExperiment.materials) {
+        const page=document.createElement('canvas');
+        page.width=720;
+        page.height=464;
+        page.getContext('2d').drawImage(sheet(id),0,0,page.width,page.height);
+        paper.append(page);
+      }
+      return;
+    }
+    layPaper(paper,previous+1,bounds);
+    const canvas=paper.querySelector('canvas');
+    const ctx=canvas.getContext('2d');
+    const {lake,orthophoto,imageCrop}=citySurveyMap;
+    if(previous===3){
+      ctx.strokeStyle='#00795f';
+      ctx.lineWidth=2;
+      ctx.beginPath();
+      ctx.arc(lake.x,lake.z,18,0,Math.PI*2);
+      ctx.moveTo(lake.x-24,lake.z);ctx.lineTo(lake.x+24,lake.z);
+      ctx.moveTo(lake.x,lake.z-24);ctx.lineTo(lake.x,lake.z+24);
+      ctx.stroke();
+    } else if(previous===4){
+      for(const {x,z,kind} of points) {
+        ctx.beginPath();
+        ctx.arc(x,z,5,0,Math.PI*2);
+        ctx.fillStyle=kind==='control'?'#da3025':'#126bd0';
+        ctx.lineWidth=1.5;
+        ctx.strokeStyle='#fff';
+        ctx.fill();ctx.stroke();
+      }
+    } else if(previous>=5){
+      const photo=new Image();
+      photo.onload=()=>{
+        if(signal.aborted)return;
+        const {x,y,width,height}=imageCrop(bounds,photo.naturalWidth,photo.naturalHeight);
+        const scale=Math.min(canvas.width/width,canvas.height/height);
+        ctx.setTransform(scale,0,0,scale,(canvas.width-width*scale)/2,(canvas.height-height*scale)/2);
+        ctx.fillStyle='#fff';
+        ctx.fillRect(-canvas.width,-canvas.height,3*canvas.width,3*canvas.height);
+        ctx.drawImage(photo,x,y,width,height,0,0,width,height);
+        if(previous===6) for(const id of cityExperiment.coverageCasesForBounds(bounds)){
+          const [u,v]=cityExperiment.coverageSites[id];
+          ctx.beginPath();
+          ctx.arc(u*photo.naturalWidth-x,v*photo.naturalHeight-y,24/scale,0,Math.PI*2);
+          ctx.strokeStyle='#ffdb56';
+          ctx.lineWidth=9/scale;
+          ctx.stroke();
+        }
+        paper.classList.add('talk-photo');
+      };
+      photo.src=orthophoto;
+    }
+  }
   function remoteDisplay(canvas,bounds,n){
     const img=new Image();
     img.onload=()=>{
@@ -412,34 +508,6 @@ globalThis.stationGame = (() => {
     img.src=citySurveyMap.orthophoto;
   }
 
-  function organiseTools(n,desk){
-    const find=s=>desk.querySelector(s);
-    // Fold bulky records away from the model, keeping the original inputs and listeners.
-    function fold(nodes,name,opened=false){
-      if(!nodes[0])return;
-      const details=document.createElement('details');
-      const summary=document.createElement('summary');summary.textContent=name;
-      details.className='field-book';details.open=opened;details.append(summary);
-      nodes[0].before(details);details.append(...nodes.filter(Boolean));
-      return details;
-    }
-    if(n===11) fold([find('.inspection-heading'),find('.obs-table')],'设备台账');
-    if([13,16].includes(n)) {
-      fold([find('.obs-work')],n===13?'数据接收器':'融合记录本',true);
-    }
-    if(n>=17 && n<=19) {
-      const sent=()=>Boolean(find('.fire-dispatch-status:not([hidden])'));
-      const details=fold([find('.obs-work')],['火警记录','交通记录','水位记录'][n-17],!sent());
-      const state=find('.fire-dispatch-status');
-      if(state) {
-        const observe=new MutationObserver(()=>{
-          if(sent()&&details.open)details.open=false;
-        });
-        observe.observe(state,{attributes:true,attributeFilter:['hidden']});
-        life.signal.addEventListener('abort',()=>observe.disconnect(),{once:true});
-      }
-    }
-  }
   return {begin,lobby,basePlan,prepare};
 })();
 /* Fixed conversations at the measuring station. Only the current task and
@@ -448,132 +516,154 @@ globalThis.stationStory = (() => {
   const arrival = [
     '欢迎来到滨河区大数据中心！从今天起你就是咱们站数字孪生城市项目的一名工程师了。我是你的组长，有任何问题都可以问我。',
     '组长好！请问我们具体的工作任务是什么？',
-    '上周暴雨，市政接到一通来电，说河道涨水，有人被困在了西岸，请求支援。可等支援人员赶到时，水已经涨了很高了，有不少人被困在了那里，部分车辆也被淹了。',
+    '上周暴雨，市政接到一通来电，说河道涨水，有人被困在了西岸，请求支援。等人员赶到时，水已经涨了很高了，有不少人被困在了那里，部分车辆也被淹了。',
     '消息的滞后性导致市民安全遇到了威胁，也导致了经济损失',
-    '是的，所以市政联系了我们，想让我们做个数字孪生系统，从而实时监测城市的情况，既能避免信息延迟带来的危害，也能更好服务市民的生活',
+    '是的，所以市政联系了我们，想让我们做个数字孪生系统，从而能够实时监测城市的情况。这样既能避免信息延迟带来的危害，也能更好服务市民的生活。',
     '数字孪生……就是在电脑里把这片街区建一遍吗？那组长您说怎么做，我已经准备好了！'
   ];
   const scenes = [
     null,
     [
-      '要建立数字孪生城市，得先把要观测的区域确定下来，展开桌上的规划图，中心区域是事故高发区，也是必须覆盖的核心监测区。',
-      '可以让我来试试框选观测区域吗？',
-      '可以。选一个预设测区，或用“手动圈选”把红框完整包进去。接着判断这套系统能做什么，提交答案，再应用范围。'
+      '先想想，上回西岸涨水，值班室最想知道什么？水涨到哪儿了，哪条路还能走。咱们得先弄清系统能帮上哪些忙。',
+      '组长，那是不是把整片街区都建出来，能帮上的忙就越多？',
+      '得看手里有什么数据。比如，水位计能告诉我们河水涨了多少，想知道路口通不通，还得看那里的监控。',
+      '那我怎么决定图上要圈多大一片？',
+      '先判断这套系统能做哪些工作，再摊开图纸确定监测区域就好，城中心画红框的是事故高发区，也是必须覆盖的核心监测区，其他的观测对象根据你的需求框选即可。'
     ],
     [
       '边界定了。先别急着拎箱子出门，左边柜子里有盒“滨海街区测绘资料”。翻开看看，能省不少脚程。',
       '好的，我们有哪些资料需要查阅呢？',
-      '找楼在哪儿、占多大，看 CAD 总平面图。找路口之间怎么走，看交通网络图。想知道雨水容易往哪儿汇，就看数字高程模型上的地势。'
+      '找楼栋位置、看占地多大，用 CAD 总平面图。看城市道路规划，确认路口走向，用交通网络图。想知道城市高低起伏，雨水容易往哪儿汇，就看数字高程模型上的地势。'
     ],
     [
-      '你看，把刚才三张图摞到一块儿，公园里居然冒出了三座湖。窗外有几座？',
-      '明明就一座！是有人把湖画错了吗？',
-      '先别急着改图。各张图量位置的起点和方向、量高度的零点可能不同。先分别选定平面坐标框架和高程基准，两题都要点“提交答案”。',
-      '选好以后，怎么知道图真对上了？',
-      '在三张图上依次点选同一座景观湖，用湖心比较偏移，再点“坐标统一”和“核对”。这次只演示平移，工程上还要靠多个稳定的实地点检验。'
+      '你看，把刚才三张图摞到一块儿，三张图中公园里湖的位置无法重合，湖的位置有明显偏差。',
+      '不止湖！楼栋、街道的位置和大小都对不上。这是怎么回事？',
+      '这是因为每张图量位置的起点和方向、量高度的零点都有可能不同。大家没有统一的坐标，画出来的图自然就有差异。',
+      '那我们要怎么把不同图纸中的观测对象统一起来呢？',
+      '先确定统一的平面坐标框架和高程基准，然后把所有图纸都转换到统一的坐标基准上来就好。我们以湖心为例，确认每张图纸中景观湖的位置，完成坐标统一和位置核对。'
     ],
     [
-      '湖对齐了。接下来，得在地面上找几个从空中也认得出的标志。打开布点图，选分散、开阔、能立杆的地方，插三枚红针和三枚蓝针。',
-      '都是要量的点，为什么还分两种颜色呀？',
-      '红针是控制点，帮模型定位置。蓝针是检查点，先留着，最后独立验收。把答案提前用来调模型，就检验不出它到底准不准了。',
-      '那到了现场，这根带圆盘的杆子怎么用？',
-      '点“派出外业人员”。用 GNSS RTK 流动站接入基准站差分，输入杆高、对中、整平。等固定解稳定，观测第一针，核对地面坐标。另五点交给外业组，回站一起保存。'
+      '图纸对齐了。接下来咱们在图上布设控制点和检查点。找几处开阔、能立杆的地方，把两类点分散布在测区里。',
+      '控制点和检查点的区别是什么？',
+      '控制点和检查点都要在现场测出坐标，也都得在航片上认得出来。建模时，控制点的实测坐标参与平差，帮我们确定模型在实地的位置、朝向和比例。',
+      '那检查点也量过了，为什么不一起用呢？',
+      '咱们得留几个点独立检验精度。检查点不参与平差。模型建好后，在模型里量一次同一个点，跟现场的坐标一比，就知道平面位置偏了多远、高程差了多少。',
+      '那定好点位之后，到了现场怎么测量数据呢？',
+      '布好点就跟外业组出发。用 GNSS RTK 流动站接入基准站差分，输入杆高、对中、整平。等固定解稳定，你试试量第一个点，核对地面坐标。另五点交给同事，回站汇总记录。'
     ],
     [
       '外业组的记录齐了，咱们去西岸起飞点。看那座桥，站在这儿能看见桥洞，走到桥上还能看见吗？',
       '脚底下就看不见了。那无人机飞得够高，一张能拍全吗？',
-      '要算出立体形状，同一处得从不同位置拍到。选航线、调航高和前后、相邻航带的重叠率。看航带盖住测区，再点“开始飞行采集”。看完航片，点右上角的叉继续。'
+      '要算出立体形状，同一处得从不同位置拍到。规划好航线，调好航高、航向和旁向重叠率。确认航带盖住测区再起飞，回来咱们一起看航片。'
     ],
     [
-      '飞机回来了。还记得窗前那棵树吗？咱们在屋里被它挡了一回，从天上看也有可能漏掉树下的岸脚。',
-      '照片上全是树叶，那树底下这段路怎么办？',
-      '打开“核查航片”，对照两张照片，看看是被挡住了、拍糊了，还是水面反光。按原因换个角度补拍，逐处放大验收。看不清的地方，别凭印象补上。'
+      '航拍图像收集完了，我们来确认下图像里是否包含了所有细节。看窗前那棵树，从我们观测站往外看，看不清树后面的步道。同理，从天上往下拍，树冠也会挡住岸脚。',
+      '这个我懂！航拍的视角如果太单一，就会导致部分细节被其他对象遮挡，对吗？',
+      '没错，你看现在的航拍照片里，这个区域只能看到俯视的树叶，树下的岸脚被完全遮挡了。你仔细检查下所有照片，看看照片里那些地方被挡住了、拍糊了，或出现了水面反光等问题。查清原因，安排补拍。'
     ],
     [
-      '补拍的航片也到了。回工作站点“开始照片拼接”，盯着桥角看一会儿，看看它在几张照片里是怎么连起来的。',
-      '我只拍了照片，屏幕上怎么会冒出这么多小点？',
-      '软件在不同照片里找到同一个桥角，从拍摄位置反推它的三维坐标。很多这样的点合起来，叫点云。',
-      '可桥怎么还飘在半空？是我刚才飞歪了吗？',
-      '还差地面坐标。把三个外业控制点分别连到点云中的同一处，再点“启动平差”。用实测坐标一起校正位置和姿态，看看桥面能不能接上路。'
+      '补拍的航片也到了，咱们回工作站拼接照片，看看每个观测对象在不同航拍照片里是怎么对应上的。',
+      '照片拼接要怎么做呢？',
+      '先从不同角度拍摄的照片中恢复每张图像的相机位置，再利用图像间的匹配特征计算空间深度，最终融合成三维点云',
+      '生成点云了就好了吗？',
+      '缺少地面坐标的点云会浮在空中。所以还需要把之前实地测量的控制点坐标跟点云里的位置一一对应上，用实测坐标校正点云的位置和姿态。'
     ],
     [
-      '桥落回去了。试着从河边望向那排楼，透过墙还能看见后面的树吧？',
-      '还真能！这些点之间的空隙，怎么才能补起来？',
-      '先生成三角网，把相邻的点连成面。再点“纹理映射”，把照片上的颜色贴回对应的面。转到楼角和岸线看看，最后运行修模，核对细节。'
+      '做得很棒！点云成功贴地了。',
+      '可是现在的模型中，这些点之间还有很多空隙，怎么才能补起来？',
+      '先生成三角网，把相邻的点连成面。再做纹理映射，把照片上的颜色贴回对应的面。转到楼角和岸线看看，修完模型再核对一遍细节。'
     ],
     [
-      '现在这座桥看着挺像了。可要是岸边的路比实地高了二十厘米，水已经上路，屏幕上可能还是干的。',
-      '看不出这点差别呀。咱们怎么知道差了多少？',
-      '还记得那三枚蓝针吗？逐一点选检查点，拿模型坐标和实测坐标比较。平面看偏了多远，高程看差了多高。生成质检报告，对照限差，偏得大的也得如实记下。'
+      '现在模型基本成型了，需要再复核一下模型的精度。',
+      '怎么复核呢？',
+      '还记得我们之前布设的检查点吗，比较它们模型坐标和实测坐标。平面看偏了多远，高程看差了多高，对照限差，如实记下，生成质检报告。'
     ],
     [
-      '值班室刚发来一句话，“桥边那栋楼”。你瞧，光东岸就有好几栋。真有急事，这么说至少得多问两遍。',
-      '怎么才能让大家一眼就知道指的是哪一栋？',
-      '先做单体化，把连成一片的模型分成能单独点选的对象。选一栋楼、一座桥，核对各自的编号，填好属性并保存。以后报编号，就能直接查到档案。'
+      '质检报告出来了，桥的位置量得准了。值班室又问，临江桥上回修的是哪一侧护栏？你试着在模型上找找。',
+      '桥我认得，可点一下连旁边的路也选上了。巡检记录该挂在哪儿呢？',
+      {ask:'先做单体化，把连成一片的模型分成能单独选中的楼、桥等对象。'},
+      '要是连模型都换了，旧档案怎么才能跟得上？',
+      '给每个对象一个唯一、长期保留的编号。桥改名，只改档案里的名称。新模型沿用原编号，一查就能把当年的护栏维修单和今天的巡检单找齐。',
+      '原来编号能把这座桥的来龙去脉串起来。那这张“数字身份证”还要写些什么？',
+      '在工作站做一次单体化，再各选一栋楼和一座桥。核对固定编号，填好类别和名称，给楼登记用途、层数，给桥登记限速。两份档案都挂好，咱们就去现场找设备。'
     ],
     [
-      '模型有了，值班室又问，“现在桥头车多不多？”光看昨天拍的照片可答不上来。带上巡检平板，咱们找设备去。',
-      '墙上、杆子上那么多小盒子，哪个才是咱们要找的？',
-      '点开两个楼里的点位、两个路口和西岸。到现场照片里找楼内探测器、路口摄像头和岸边水位计。贴着设备轮廓框选，核对位置和编号，把五台都登记好。'
+      '档案建好了。上回西岸涨水，值班员想看现场，翻了半天才找到朝着桥头的摄像头。今天咱们先把设备的位置摸清楚。',
+      '街边那两台摄像头长得一样，回到站里怎么分得清？',
+      '跟桥一样，每台设备也有自己的编号。还要记下装在哪儿、测什么。比如楼里那只探测器，光记楼名还不够，得让同事能找到具体楼层和房间。',
+      '那巡检的时候，我从哪儿找起？',
+      '带上巡检平板，先去东岸和公园南侧的居民楼找探测器，再看公园西北、东南两个路口的摄像头，最后去西岸找水位计。对照现场照片框出设备，逐台核对、登记。'
     ],
     [
-      '把巡检平板给我看一眼。嗯，这台摄像头装在人行道边，镜头却朝着马路中间。',
-      '它离旁边那栋楼更近，系统会不会把车流记到楼里去？',
-      '所以要告诉系统每台设备在看谁。先选设备，再点它实际监测的楼栋、路口或河岸。把五组都连上，尤其看清公园两个路口的方向。'
+      '看巡检照片，公园东南路口这台摄像头，杆子立在人行道上，镜头却冲着车道。',
+      '那地图上标好杆子的位置，系统还不知道它拍的是哪段路吗？',
+      '对，安装位置只能帮人找到设备。咱们还得把设备编号和它实际监测的对象关联起来。要是把这路视频接到了西北路口，值班员就会看错地方。',
+      '一边是楼，一边是路口，我拿什么来判断该连哪一个？',
+      '先选设备，对照巡检位置和镜头朝向，再点对应的楼栋、路口或河岸。五组都连好，咱们就能从地图上的对象追到它的观测来源。'
     ],
     [
-      '位置都连对了。现在，咱们请窗外的街区给沙盘报个到。点“开始接入数据”，看哪一处先亮起来。',
-      '这个数字刚才还在变，怎么又停住了？是现场没变化，还是没收到新消息？',
-      '先看采样时间。数值相同、时间在走，说明还有新观测。逐台核对时间、地点和单位，再点开路口画面，看看传回来的景物对不对。'
+      '设备都找到了自己的位置。咱们接通数据，看看西岸的水尺。咦，连续几次读数都一样。',
+      '是不是设备卡住了？怎么知道这条消息是刚测的，还是昨天留下来的？',
+      '看采样时间。读数没变，采样时间还在更新，就说明有新观测。再看单位，水尺记的是厘米。值班员要知道这个数从哪儿来、是什么时候的。',
+      '摄像头传回的是画面，怎么确认接对了？',
+      '把五台设备的信号都接进来，逐台核对位置、时间和读数。再打开路口画面，找找公园和桥的方位，跟刚才巡检的位置对一对。'
     ],
     [
-      '等等，这台设备在同一秒送来了两条一模一样的记录。旁边那一格温度，倒是空的。',
-      '空着能填个零吗？还有这两条，是不是删掉一条就行？',
-      '零度也是一个读数。先核对设备和记录编号，确认重复再去掉。温度缺了，只用同一设备的有效读数估算，留下补算标记，交班时得分清哪些是实测。',
-      '可有的记录连小数点后面那几位时间都不一样，怎么放在一起比？',
-      '先勾选“去重与补缺”，查看异常数据表。再勾选“时间戳对齐”，把记录归到对应的秒里。原始时间得留着，查问题时还用得上。'
+      '先别急着把数据送上值班屏。你看，温度表里冒出一个 999 ℃，路口那一帧画面又来了两次。',
+      '这温度也太离谱了！能把它改成零，再删掉一帧吗？',
+      '这台设备用 999 表示缺测，零度却是个真读数。按咱们的规则，用同一设备上一次有效温度补缺，注明是估算。视频要核对来源、时间和帧号，确认重复才去掉。',
+      '补过的数看着挺正常，接班的同事怎么知道哪条动过？',
+      '先做去重和补缺，在异常数据表里对照原值与处理结果，再把采样时间对齐到秒。原始时间也留好。哪怕为了赶进度，也得让下一班能查清数据是怎么来的。'
     ],
     [
-      '水位和温度都能进表。可公园东南路口送来的是一段视频，值班员想知道车开得有多快。',
-      '这么多辆车一块儿过，我连哪辆是哪辆都看花了。电脑能分清吗？',
-      '打开路口摄像头。系统会框出车辆，跟踪它在连续画面里的位置，把识别结果和车速写进表。挑一辆对照时间和画面复核。练习用模拟车牌，实际工作要保护出行隐私。'
+      '数据整理好了。现在看公园东南路口，值班员想知道桥头的车开得有多快。光靠看视频，你有把握吗？',
+      '我只能看出前面那辆车慢了。系统怎么从一幅幅画面里算出车速？',
+      '先在画面里找出车辆，再跟住同一辆车。把它在画面里的移动换算成路面上的实际距离，除以经过的时间，就能估算这段路上的平均速度。',
+      '那路过的车，车牌也都要写进交班报告吗？',
+      '判断拥堵用车速和时段就够了，别把无关的个人信息带进报告。打开东南路口的视频，看看识别框怎样跟着车走，挑一辆核对画面和提取出的记录。这里用的是模拟车牌。'
     ],
     [
-      '这下有模型、有设备读数，还有车速了。假设有人问，八点那会儿公园东南路口到底怎么样，咱们总不能递过去三张表吧？',
-      '两个路口都叫“公园旁边”，怎么才不会把西北角的车算到东南角？',
-      '先按对象编号找对地点，再按采样时间配对。逐项汇入三类数据，点“按地点和时间融合”。打开一条结果，顺着操作日记查回来源。能查清，就可以去值班了。'
+      '现在咱们手里有街区模型、设备读数，还有视频里提取的车速。值班员在地图上点一下东南路口，怎么让他看到当时那里的情况？',
+      '把同一秒的记录放在一起行吗？西北路口也刚好有车经过呢。',
+      '你发现关键了。先按设备和对象的关联找对地点，再按采样时间配对。这样，东南路口的画面才能和这个路口当时的车速对上。',
+      '要是有人觉得车速不对，我能找到它是从哪段画面算出来的吗？',
+      '能。先把三组数据汇入联调台，按地点和时间融合。再选公园东南路口和一个采样时刻，看看右边的来源日记。顺着里面的帧号，就能查到当时的画面。'
     ],
     [
-      '值守演练开始。东岸居民楼有异常信号。先点“核实火警”，看看警报落在哪栋楼、哪个房间。',
-      '我头一回值班，看到这个红点有点慌。该先看哪条记录？',
-      '调出最近五分钟，核对同一处的温度和烟雾变化，看看联合报警条件怎么触发。按演练流程点“联系消防并发送详情”，看清地点、时间和处置回执。'
+      '今天你跟我值第一班岗。演练刚开始，东岸居民楼的探测器就发来了异常信号。还记得巡检时为什么要记到房间吗？',
+      '记得，去现场的同事得找得到那一间。可屏幕上温度和烟雾都在变，怎么看？',
+      '先定位报警设备，调出最近五分钟的观测。看同一台探测器的温度和烟雾记录，沿着时间往回找，看看是哪一次观测触发了这次演练的联合报警。',
+      '把地点和触发时间发出去，这件事就算办完了吗？',
+      '还得跟到有回音。按演练流程通知消防，跟踪处置状态，再核对触发记录和回执。下一班接手时，得分得清哪条警情刚发出，哪条已经处理完。'
     ],
     [
-      '消防处置有回执了。再看公园东南路口，队尾都快到桥头了。还记得留言里的家长从哪儿出发吗？',
-      '就在这个路口！不过红灯亮时也会排长队，怎么知道堵了多久？',
-      '调取近五分钟的画面，找到车流开始受阻的地方。再看最近三个完整时段的均速，核对事故抓拍和拥堵判断。将详情发给模拟交警，观察队伍有没有散开。'
+      '消防处置回执到了。值班室又接到一位家长的电话，她要去公园接孩子，说东南路口的车排到了桥头，问那边还能不能走。',
+      '红灯一亮也会排队。只看这一张图，怎么分得出是等灯还是堵车？',
+      '先看路口有多少辆车停着，再回放近五分钟的监控，看看车队有没有往前走。把画面和最近三个完整时段的平均车速对照起来，按演练规则判断是否拥堵。',
+      '要是在录像里看到了事故，车牌这些细节也得告诉家长吗？',
+      '车牌不用告诉她。如果发现事故，把地点和核实过的情况发给模拟交警，跟进处置。家长关心的是路通不通，咱们得确认车流有没有恢复。她还要沿西岸步行回家，那段路得另查。'
     ],
     [
-      '路口的车动起来了，可雨还在下。西岸水位计又传来一笔读数。现在轮到咱们答那条留言了。',
-      '水尺上的数这么大，难道路上的水已经有这么深了？',
-      '水尺从它自己的零点起算。要把水面和岸面换到同一高程基准，才能比较。水面高过岸顶，水才可能从那里漫出来。',
-      '那条沿河的路，究竟是哪一段先被淹到的？',
-      '点“回放水位”，沿着五次读数看水从哪里漫上岸。再点“通知道路部门应急响应”，对着沙盘核实警戒线和提醒覆盖了哪一段。'
+      '桥头的车动起来了，窗外的雨还没停。还记得上周西岸那通求助电话吗？这回，咱们手里有岸边水位计的连续读数了。',
+      '组长，水尺读到一百多厘米，是说步道上的积水有一米多深吗？',
+      '咱们在图台上对过高程基准，还记得起点要一致吗？这把水尺的零点在岸面下。把水位和岸面放到同一把尺上，水漫上相通的步道后，高出岸面的那一截才是当地水深。',
+      '沿河这么长，只有西岸一个测点，能说整条路都淹了吗？',
+      '一个点只能说明这一处。回放五次读数，对着沙盘看水从哪儿漫上来。按演练流程通知道路部门，核实警戒线的位置和市民提醒的范围，咱们再给那位家长回话。'
     ],
     [
-      '来，咱们接一遍那通电话。“孩子放学了，我现在能沿西岸走回家吗？”',
-      '车已经能走了，可河边还拉着警戒线。组长，我该怎么回，才不会让她误会？',
-      '说清楚时间和位置。“刚核实过，公园东南路口的拥堵缓解了，西岸步道还有积水。请跟着现场指引绕行。”路口和步道，要分开讲。',
-      '要是下一班接到她的电话，怎么知道咱们当时看到了什么？',
-      '打开实验报告，选一次处置，写清时间、地点、观测值、判断和结果，配上能说明问题的截图。写到一半可以保存草稿。最后点“核对成绩”，确认交班。'
+      '那位家长又打来了。“我已经接到孩子了，现在能沿西岸走回家吗？”来，咱俩一起回这个电话。',
+      '东南路口的车能走了，可西岸步道还拉着警戒线。我该怎么把这两件事说清楚？',
+      '就照刚核实的情况说。“公园东南路口的拥堵已经缓解。西岸步道还有积水，请按现场指引绕行。”告诉她核实的时间和具体地点，没查到的路段别轻易下结论。',
+      '上周大家赶到西岸时，水已经涨高了。要是下一班再接到电话，怎么让他们少花时间翻资料？',
+      '把今天的工作写进报告。先讲清模型怎样对应现场，再按顺序写下测量、接入和处置过程，附上关键读数和画面。最后想一想，哪条信息帮到了这家人，哪一步还有改进的余地。'
     ]
   ];
   const handover = [
-    '接班的同事照着你的报告，一下就找到了那段步道，还调出了当时的水位曲线。刚才这班岗，交清楚了。',
-    '组长，下回要是雨停了，那位家长又问能不能走，咱们还得再看一遍吧？',
-    '当然。水在变，路也在变。再查最新观测，跟现场核实后再回她。工牌收好，明天咱俩还搭档。'
+    '接班的同事照着你的报告，找到了那段步道，也调出了当时的水位曲线。你上班第一天接手的这片街区，今天真的帮上忙了。',
+    '组长，明早要是那位家长再问能不能走，我还能照着今天的记录回她吗？',
+    '先看最新观测，再跟现场核实。人家牵着孩子等一句准话，咱们每次都得查清楚。工牌收好，明天咱俩还搭档。'
   ];
-  function lines(number,{intro=false,closing=false,scope,reposition=false}={}) {
+  function lines(number,{intro=false,closing=false,scope,reposition=false,answer}={}) {
     let dialogue=closing ? handover.slice() : scenes[number].slice();
     if(number===2 && scope) {
       const name={block:'完整街区',river:'滨水测区',manual:'你手动圈出的测区'}[scope];
@@ -586,9 +676,18 @@ globalThis.stationStory = (() => {
         '排成一条线，离这条线远的地方就缺少约束。把三枚红针分散到测区四周，围出一个大三角形。接收外业组的新记录，再回工作站匹配控制点。'
       ];
     }
+    if(number===10 && !closing) {
+      const q=cityAssessment.bank[number];
+      const response=q.options.find(([key])=>answer===key);
+      if (response) {
+        dialogue[3]='我想用“'+response[1]+'”，这样行吗？';
+        dialogue[4]=(answer===q.correct?'对！':'桥名、贴图和网格序号都可能换。')+dialogue[4];
+      }
+    }
     const welcome=intro && number===1 && !closing ? arrival : [];
     return [...welcome,...dialogue].map((text,i)=>({
-      speaker:i%2?'工程师':'组长',text,
+      speaker:i%2?'工程师':'组长',
+      ...(text.ask ? {question:true,text:text.ask+cityAssessment.bank[number].prompt} : {text}),
       heading:i<welcome.length?'入组报到':closing?'项目交班':cityExperiment.steps[number-1].title
     }));
   }
@@ -599,15 +698,22 @@ globalThis.stationStory = (() => {
     try {sessionStorage.removeItem(bookmark(key));} catch { /* Storage is optional. */ }
   }
   function show(root,number,options,after) {
-    const script=lines(number,options);
+    const quiz=options.quiz;
+    const read=()=>lines(number,{...options,answer:quiz?.answer()});
+    let script=read();
+    // The answer takes the engineer's turn between the question and the explanation.
+    const question=quiz?script.findIndex(line=>line.question):-1;
+    const awaitingReply=()=>question>=0 && quiz.pending();
+    let promptTimer;
     const key=options.key && bookmark(options.key);
-    const scene='v2-'+number+(options.reposition?'-control':options.intro?'-intro':'');
+    const scene=(quiz?'v3-':'v2-')+number+(options.reposition?'-control':options.intro?'-intro':'');
     let index=0;
     if(key) {
       try {
         const cursor=JSON.parse(sessionStorage.getItem(key));
         if(cursor?.scene===scene && Number.isInteger(cursor.index))index=cursor.index;
       } catch { /* A fresh reading is safe. */ }
+      if(awaitingReply() && (index>question || index<0))index=question;
       if(index<0 && options.resume) { after(); return; }
       if(index<0 || index>=script.length)index=0;
     }
@@ -617,7 +723,8 @@ globalThis.stationStory = (() => {
     const stage=document.createElement('section');
     stage.className='station-talk';
     stage.setAttribute('aria-label','测绘站对话');
-    stage.innerHTML=`<button type="button" class="talk-plane" data-advance aria-label="继续对话" aria-describedby="talk-narrator talk-text"></button>
+    stage.innerHTML=`<div class="talk-desk" inert aria-hidden="true"></div>
+      <button type="button" class="talk-plane" data-advance aria-label="继续对话" aria-describedby="talk-narrator talk-text"></button>
       <div class="talk-panel">
         <div class="talk-heading">
           <strong id="talk-narrator"></strong><span data-topic></span><small data-page></small>
@@ -636,7 +743,19 @@ globalThis.stationStory = (() => {
     surface.inert=true;
     root.dataset.talking='';
     root.append(stage);
+    function respond(){
+      clearTimeout(promptTimer);
+      if (!stage.isConnected || index!==question || !awaitingReply()) return;
+      quiz.open(()=>{
+        if(!stage.isConnected)return;
+        script=read();
+        index=question+2;
+        paint();
+        advance.focus({preventScroll:true});
+      });
+    }
     function paint(){
+      clearTimeout(promptTimer);
       const {speaker,text,heading}=script[index];
       const last=index===script.length-1;
       stage.dataset.speaker=speaker==='组长'?'lead':'engineer';
@@ -645,13 +764,21 @@ globalThis.stationStory = (() => {
       find('[data-page]').textContent=(index+1)+' / '+script.length;
       body.textContent=text;
       back.disabled=index===0;
-      find('[data-cue]').textContent=last?(options.closing?'完成交班':key?'开始任务':'返回现场'):'点击继续';
+      const asking=index===question && awaitingReply();
+      if(asking)promptTimer=setTimeout(respond,3200);
+      find('[data-cue]').textContent=asking?'回应组长':last?(options.closing?'完成交班':key?'开始任务':'返回现场'):'点击继续';
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
         body.animate([{opacity:.35,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:150});
       remember(index);
     }
     function finish(){
       if(!stage.isConnected)return;
+      if(awaitingReply()){
+        index=question;
+        paint();
+        return respond();
+      }
+      clearTimeout(promptTimer);
       remember(-1);
       delete root.dataset.talking;
       stage.remove();
@@ -660,6 +787,7 @@ globalThis.stationStory = (() => {
       after();
     }
     function next(){
+      if(index===question && awaitingReply())return respond();
       if(index===script.length-1)return finish();
       index++; paint();
     }
@@ -683,6 +811,7 @@ globalThis.stationStory = (() => {
     };
     paint();
     advance.focus({preventScroll:true});
+    return find('.talk-desk');
   }
   return {lines,show,clear};
 })();

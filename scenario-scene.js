@@ -194,7 +194,9 @@ globalThis.createScenarioScene=function(scene){
       if(rerun?.station===id)result='复验 · '+rerun.after;
       else if(s===fire&&incident&&['detail','notify','respond','treat'].includes(incident.phase))result='疑似火情';
       else if(s===fire&&alarm)result=fireEvent.time+' 火警候选';
-      else if(s===camera&&(road.visible||incidentTraffic?.queue.length&&['detail','notify','respond','treat'].includes(state.trafficPhase)))result='拥堵';
+      else if(s===camera&&(road.visible||incidentTraffic?.queue.length&&['detail','notify','respond','treat'].includes(state.trafficPhase))){
+        result=number===18&&state.trafficCase?.stage!=='evidence'?'疑似拥堵':'拥堵';
+      }
       else if(s===bank&&water.visible)result=floodEvent.time+' 重度积水';
       if(s===bank&&has(19,'unknown')&&rerun?.station!==id)result+=' / '+floodEvent.offline+' 未知';
       if(pickSite||result||(onlineStage&&focused)||(analyzing&&s===bank))marks.push({point:guide?(guidePoints.get(id)||s.anchor):s.anchor,

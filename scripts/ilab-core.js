@@ -200,6 +200,10 @@ function createIlabCore({ createHash, randomUUID }) {
     const referenceAnswers=lastAccessible>=3 && previous.length>=2
       ? quiz.read(previous[2]?undefined:draft.referenceAnswers,attempt.draft.referenceAnswers)
       : {};
+    const coverage=cityAssessment.coverage;
+    const coverageAnswers=lastAccessible>=6 && current>=6
+      ? coverage.read(bounds,current===6?draft.coverageAnswers:undefined,attempt.draft.coverageAnswers)
+      : {};
     let writtenReport;
     if(lastAccessible===20 && (draft.writtenReport ?? attempt.draft.writtenReport)){
       try { writtenReport=cityReportData.read(draft.writtenReport ?? attempt.draft.writtenReport); }
@@ -221,6 +225,15 @@ function createIlabCore({ createHash, randomUUID }) {
         !controlsCanLocate(alignmentControls(surveyPoints,bounds,answers[3]),bounds)) {
       throw new LabError('控制点缺失或过于接近同一直线，请重新布设。');
     }
+    const objectAssets=lastAccessible>=10 ? cityRegistry.normalize(draft.objectAssets ?? attempt.draft.objectAssets,bounds) : [];
+    if (action?.step===10 && !cityRegistry.complete(objectAssets)) {
+      throw new LabError('请在第 10 步填写并挂接一栋楼和一座桥的数字身份证。');
+    }
+    const cleaningAnswers=lastAccessible>=14 && previous.length>=13
+      ? cityAssessment.cleaning.read(current===14?draft.cleaningAnswers:undefined,attempt.draft.cleaningAnswers) : {};
+    const inspectionBoxes=lastAccessible>=11 && previous.length>=10 ?
+      cityInspection.readBoxes(draft.inspectionBoxes,attempt.draft.inspectionBoxes) : {};
+    const surveyed=id=>inspectionBoxes[id] || attempt.draft.tasks?.[11]?.includes('found-'+id);
     const choices = {}, tasks = {}, active = {};
     for (const step of steps) {
       if (step.number > lastAccessible) break;
@@ -235,7 +248,8 @@ function createIlabCore({ createHash, randomUUID }) {
         : step.number === 7 && ['control','position'].includes(answers[6]) ? ['matching']
         : (requirements[step.number] || []).map(([id]) => id);
       const completed = step.number===20 && !priorReport && writtenReport && action?.step===20 ? ['written'] : step.number === 2 ? importedMaterials(marks, previous[1])
-        : step.number===11 && Array.isArray(marks) ? [...new Set(marks)].filter(id=>expected.includes(id) && (!id.startsWith('logged-')||marks.includes(id.replace('logged-','found-'))))
+        : step.number===11 && Array.isArray(marks) ? [...new Set(marks)].filter(id=>expected.includes(id) &&
+          (legacyInventory || (surveyed(id.slice(id.indexOf('-')+1)) && (!id.startsWith('logged-') || marks.includes(id.replace('logged-','found-'))))))
         : Array.isArray(marks) ? expected.filter(id => marks.includes(id)) : [];
       if (step.number === action?.step && completed.length !== expected.length) {
         throw new LabError('请先完成第 ' + step.number + ' 步的训练任务。');
@@ -269,6 +283,12 @@ function createIlabCore({ createHash, randomUUID }) {
       if (action.step===3 && !old && !quiz.grade(referenceAnswers,false).complete) {
         throw new LabError('请先回答平面坐标框架和高程框架两道题。');
       }
+      if (action.step===6 && !old && !coverage.grade(bounds,coverageAnswers,tasks[6]).complete) {
+        throw new LabError('请先完成第 6 步测区内各处的问题判断、补拍和验收。');
+      }
+      if (action.step===14 && !old && !cityAssessment.cleaning.grade(cleaningAnswers).complete) {
+        throw new LabError('请在第 14 步完成温度补缺、视频帧去重和时间对齐。');
+      }
       const bound = old?.endTime ?? attempt.records[index - 1]?.endTime ?? attempt.createdAt;
       // Retain the actual end of queued work within the server-observed window.
       const ended=Number.isSafeInteger(action.endedAt) && action.endedAt>bound && action.endedAt<=now
@@ -281,6 +301,10 @@ function createIlabCore({ createHash, randomUUID }) {
         ...(action.step===20 && priorReport ? {report} : {}),
         ...(action.step===1 && purposeAnswer.length ? {purposeAnswer:[...purposeAnswer]} : {}),
         ...(action.step===3 && referenceAnswers.plane ? {referenceAnswers:{...referenceAnswers}} : {}),
+        ...(action.step===6 && Object.keys(coverageAnswers).length ? {coverageAnswers} : {}),
+        ...(action.step===10 ? {objectAssets} : {}),
+        ...(action.step===11 ? {inspectionBoxes} : {}),
+        ...(action.step===14 && Object.keys(cleaningAnswers).length ? {cleaningAnswers} : {}),
         ...(knowledge[action.step]?{knowledgeAnswer:knowledge[action.step]}:{}),
         startTime: old?.startTime ?? started, endTime: ended, minute, tasks: tasks[action.step] || [],
         timeUsed: (old?.timeUsed ?? 0) + elapsed, repeatCount: (old?.repeatCount ?? 0) + 1,
@@ -298,6 +322,7 @@ function createIlabCore({ createHash, randomUUID }) {
       knowledge,
       ...(purposeAnswer.length?{purposeAnswer}:{}),
       ...(referenceAnswers.plane?{referenceAnswers}:{}),
+      ...(Object.keys(coverageAnswers).length?{coverageAnswers}:{}),
       ...(streamTime?{streamTime}:{}),
       ...(streamPose?{streamPose}:{}),
       ...(fusionPose?{fusionPose}:{}),...(fusionJournal.length?{fusionJournal}:{}),
@@ -307,7 +332,9 @@ function createIlabCore({ createHash, randomUUID }) {
       ...(writtenReport?{writtenReport}:{}),
       ...(lastAccessible>=20&&report?{report}:{}),
       ...(lastAccessible>=20&&cityScenarios.replay(draft.retest?.id,draft.retest?.missing)?{retest:{id:draft.retest.id,missing:draft.retest.missing}}:{}),
-      ...(lastAccessible >= 10 ? {objectAssets:globalThis.cityRegistry.normalize(draft.objectAssets ?? attempt.draft.objectAssets,bounds)} : {}),
+      ...(lastAccessible >= 10 ? {objectAssets} : {}),
+      ...(lastAccessible >= 11 ? {inspectionBoxes} : {}),
+      ...(Object.keys(cleaningAnswers).length ? {cleaningAnswers} : {}),
       ...(lastAccessible >= 5 ? {flightSettings:flightDraft} : {}),
       ...(answers[4] ? {appliedFlightSettings:action?.step === 5 ? flightDraft : appliedBefore} : {}),
     };
@@ -342,24 +369,32 @@ function createIlabCore({ createHash, randomUUID }) {
       if(endTime>Date.now())throw new LabError('操作时间尚不足一秒，请稍后再提交。');
       const quiz=number===1 && purposeAnswer ? cityExperiment.purposeQuiz.grade(purposeAnswer,true)
         :number===3 && referenceAnswers ? cityExperiment.referenceQuiz.grade(referenceAnswers,true)
-        :cityAssessment.mark(number,knowledgeAnswer);
+        :number===6 && records[index].coverageAnswers ? cityAssessment.coverage.grade(draft.bounds,records[index].coverageAnswers,tasks)
+        :number===14 && records[index].cleaningAnswers ? cityAssessment.cleaning.grade(records[index].cleaningAnswers)
+        :cityAssessment.mark(number,knowledgeAnswer,number===10 ? {bounds:draft.bounds,objectAssets:records[index].objectAssets??draft.objectAssets} : undefined);
       const evidence = result(number, draft.answers.slice(0, number), minute, draft.surveyPoints);
       const maxScore = cityScenarios.weights[index];
       const rubric=number===20 && tasks.includes('rerun') ? priorReportRubric : observations.rubric[number];
       const parts=number===20 && draft.writtenReport && !report ? cityAssessment.reportParts(draft.writtenReport) : null;
+      const inspection=number===11 && !quiz && !tasks.includes('A') ? cityInspection.grade(tasks) : null;
       const score=parts ? parts.reduce((sum,p)=>sum+p.score,0) :
-        quiz?.score ?? (rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore);
+        quiz?.score ?? inspection?.score ?? (rubric?rubric.reduce((sum,[id,,points])=>sum+(tasks.includes(id)?points:0),0):maxScore);
       const evaluation=parts?'报告正文已填写 '+parts.filter(part=>part.chars).length+' / 3 节'
+        :inspection?'正确框选 '+inspection.score+' / '+cityInspection.stations.length+' 台设备，实操 '+inspection.score+' 分'
+        :quiz?.id==='coverage'?'首次判断正确 '+quiz.problems+' / '+quiz.items.length+'，补拍方式正确 '+quiz.methods+' / '+quiz.items.length+'，已完成验收'
+        :quiz?.id==='cleaning'?quiz.items.map(item=>item.name+' '+item.score+' / 5 分').join('，')
+        :quiz?.id==='identity'?'对象编号判断 '+quiz.theory+' / '+quiz.theoryMax+' 分，楼栋和桥梁建档 '+quiz.practice+' / '+cityAssessment.registryPoints+' 分'
         :quiz?'知识判断 '+quiz.theory+' / '+(maxScore-quiz.practice)+' 分，实操 '+quiz.practice+' 分'+
           (quiz.theory+quiz.practice<maxScore?'，建议复习'+(quiz.title||title):'，回答正确'):'已完成';
       return {
         seq:number,title,startTime,endTime,timeUsed,repeatCount,expectTime:cityAssessment.expectedSeconds[index],maxScore,score,evaluation,
         remarks:modules.find(m=>number>=m.start && number<=m.end).name,
         scoringModel:parts?'按报告正文完整性计分，实验原理 3 分、实验步骤 4 分、实验心得 3 分。空白章节不得分。'
-          :quiz?.scoringModel ?? (rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分'),
+          :quiz?.scoringModel ?? inspection?.scoringModel ?? (rubric?rubric.map(([,label,points])=>label+' '+points+' 分').join('、'):'完成该步训练任务并应用参数计 ' + maxScore + ' 分'),
         ext_data: { choice: options.find(([id]) => id === answer)[1], window: times[minute],
           ...(quiz?{[number===1?'purposeQuiz':number===3?'referenceQuiz':'knowledgeQuiz']:quiz}:{}),
           ...(parts?{reportSections:parts}:{}),
+          ...(inspection?{inspection:{stationIds:inspection.ids,boxes:records[index].inspectionBoxes,score:inspection.score}}:{}),
           tasks, evidence, ...(number === 4 && answer === 'field' ? { surveyMeasurements: surveyRows(draft.surveyPoints ?? []) } : {}),
           ...(number === 5 && draft.appliedFlightSettings ? { flightSettings:draft.appliedFlightSettings } : {}),
           ...(number>=11&&number<=19 ? {observations:observations.evidence(number,tasks)}:{}),
@@ -369,7 +404,7 @@ function createIlabCore({ createHash, randomUUID }) {
           ...(number===19&&draft.floodDispatchAt?{floodDispatchAt:draft.floodDispatchAt,readings:observations.floodReadings}:{}),
           ...(number===18&&draft.trafficCase?.dispatchedAt?{trafficCase:draft.trafficCase,collisionVehicles:observations.collisionVehicles}:{}),
           ...(number===17&&draft.fireDispatchAt?{fireDispatchAt:draft.fireDispatchAt,fireReadings:observations.fireReadings}:{}),
-          ...(number === 10 ? {objectAssets:draft.objectAssets||[]} : {}),
+          ...(number === 10 ? {objectAssets:records[index].objectAssets??draft.objectAssets??[]} : {}),
           ...(number === 1 ? { bounds: draft.bounds ?? globalThis.citySurveyMap.presets[answer], purposes: draft.purposes || [] } : {}) },
       };
     });

@@ -10,40 +10,27 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     parent.append(element);
     return element;
   }
-  const nav=node(editor,'nav',undefined,'report-tabs');
-  nav.setAttribute('aria-label','报告章节');
-  const pages=['实验目的',...sections.map(section=>section.title.slice(2))].map(title=>{
-    const button=node(nav,'button',title);
-    button.type='button';
-    return button;
-  });
+  const name=node(editor,'header',undefined,'report-name');
+  node(name,'strong','实验报告');
+  const subject=node(name,'span',title);
+  subject.setAttribute('aria-label','实验名称　'+title);
   const fields = node(editor,'fieldset',undefined,'report-fields');
   fields.setAttribute('aria-label','实验报告正文');
   const sheet = node(fields,'div',undefined,'report-rows');
-  function row(label,index=0) {
-    const section = node(sheet,'div',undefined,'report-row');
-    section.dataset.page=index;
-    const heading = node(section,'h3',label,'report-row-label');
-    return {heading, body:node(section,'div',undefined,'report-cell')};
+  function row(label) {
+    const section = node(sheet,'section',undefined,'report-row');
+    const side=node(section,'div',undefined,'report-side');
+    const heading=node(side,'h3',label,'report-row-label');
+    return {section,side,heading,body:node(section,'div',undefined,'report-cell')};
   }
-  node(row('实验名称').body,'strong',title);
   node(row('一、实验目的').body,'p',purpose);
-  const rules=row('填写要求').body;
-  node(rules,'p','写清原理、操作步骤和实验心得。截图应能辨认地点、时间或读数，并在正文中说明它支持哪项判断。');
-  node(rules,'p','保存草稿后可继续编辑。完成三节正文后，点击「核对成绩」检查得分并确认交班。');
-  function selectPage(index) {
-    pages.forEach((button,i)=>button.setAttribute('aria-pressed',String(index===i)));
-    for(const section of sheet.children)section.hidden=Number(section.dataset.page)!==index;
-    fields.scrollTop=0;
-  }
-  pages.forEach((button,i)=>button.onclick=()=>selectPage(i));
   const footer = node(editor,'div',undefined,'report-footer');
   const status = node(footer,'p',message || '', 'report-status');
   status.setAttribute('role','status');
   const actions = node(footer,'div',undefined,'report-actions');
   const saveButton = node(actions,'button',done?'保存修改':'保存草稿','button secondary');
   saveButton.hidden=locked;
-  const pdfButton = node(actions,'button','导出 PDF','button secondary');
+  const pdfButton = node(actions,'button','导出报告','button secondary');
   const review = node(actions,'button',locked||(!remote&&done)?'查看成绩':'核对成绩','button');
   review.dataset.reviewScore='';
   let busy = false;
@@ -53,11 +40,14 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     saveButton.disabled = locked || busy;
     pdfButton.disabled = busy;
     review.disabled = busy;
-    pages.forEach(page=>page.disabled=busy);
     editor.setAttribute('aria-busy',String(value));
   }
   setBusy(false);
-  const modified = () => { status.textContent = '有尚未保存的修改。'; };
+  let highlight;
+  function modified() {
+    highlight?.cancel();
+    status.textContent='有尚未保存的修改。';
+  }
 
   async function screenshot(file) {
     const url = URL.createObjectURL(file);
@@ -77,12 +67,14 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     } catch { throw new Error('无法读取这张截图，请选择 PNG、JPEG 或 WebP 图片。'); }
     finally { URL.revokeObjectURL(url); }
   }
-  for (const [index,{key, title:heading, words,tips}] of sections.entries()) {
-    const {heading:label, body} = row(heading,index+1);
+  const editableRows=[];
+  for (const {key, title:heading, words,tips} of sections) {
+    const {section,side,heading:label,body} = row(heading);
+    editableRows.push(section);
     node(label,'small','约 '+words+' 字');
     node(body,'p',tips.join(''),'report-tips');
     const contents = node(body,'div',undefined,'report-blocks');
-    const toolbar = node(body,'div',undefined,'report-tools');
+    const toolbar = node(side,'div',undefined,'report-tools');
     const insert = node(toolbar,'button','插入截图');
     insert.type = 'button';
     insert.setAttribute('aria-label',heading+'，插入截图');
@@ -142,7 +134,7 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
         }
         const field=node(contents,'textarea');
         field.dataset.block=index;
-        field.rows=draft[key].length===1?(key==='principle'?8:5):3;
+        field.rows=3;
         field.value=block.text;
         field.placeholder='填写'+heading.slice(2)+'…';
         field.setAttribute('aria-label',heading+(index?'，截图后正文':''));
@@ -159,7 +151,6 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     draw();
     if(locked)insert.hidden=true;
   }
-  selectPage(0);
   saveButton.onclick=async()=>{
     setBusy(true);
     try {status.textContent=await persist(cityReportData.read(draft),false);}
@@ -171,9 +162,17 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     const report=cityReportData.read(draft);
     const missing=cityAssessment.reportParts(report).findIndex(part=>!part.chars);
     if(handIn && missing!==-1){
-      selectPage(missing+1);
-      status.textContent='请先填写'+pages[missing+1].textContent+'，也可以先保存草稿。';
-      fields.querySelector('.report-row:not([hidden]) textarea').focus();
+      status.textContent='请先填写'+sections[missing].title.slice(2)+'，也可以先保存草稿。';
+      const section=editableRows[missing];
+      const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+      section.querySelector('textarea').focus({preventScroll:true});
+      section.scrollIntoView({behavior:'instant',block:section.offsetHeight>fields.clientHeight?'start':'center'});
+      highlight?.cancel();
+      const red='#d52020';
+      highlight=section.animate(
+        {outlineColor:reduce?[red,red]:['transparent',red,red,'transparent']},
+        {duration:1400,easing:'ease-in-out'}
+      );
       return;
     }
     const result=assess(report);
@@ -181,7 +180,7 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
     dialog.setAttribute('aria-labelledby','score-title');
     const header=node(dialog,'header');
     node(header,'span','滨河测绘站　/　交班核对');
-    node(header,'small',result.questions+' 道题');
+    node(header,'small',result.questions+' 项判断');
     node(dialog,'h2','实验成绩　'+result.score+' / 100 分').id='score-title';
     const split=node(dialog,'div',undefined,'grade-split');
     for(const [label,value] of [['知识判断',result.theory],['实验操作',result.practice],['报告完整性',result.report]]) {
@@ -198,6 +197,13 @@ function mountWrittenReport({editor, initial, locked, done, remote, message, ret
         const line=node(group,'div',undefined,'grade-row');
         node(line,'span',row.number+'　'+row.title);
         node(line,'b',row.points+' / '+row.max);
+        if(row.coverage){
+          const {problemScore,methodScore,complete}=row.coverage;
+          node(group,'div','问题判断 '+problemScore+' / 2　补拍方式 '+methodScore+' / 2　验收 '+Number(complete)+' / 1','grade-row');
+        }
+        if(row.number===10 && row.questions)node(group,'div','对象编号判断 '+row.theory+' / 1　楼栋与桥梁挂接 '+row.practice+' / '+cityAssessment.registryPoints,'grade-row');
+        if(row.number===11 && !row.questions)node(group,'div','照片框选 '+row.practice+' / '+row.max+' 台，每台 1 分','grade-row');
+        if(row.cleaning)node(group,'div',row.cleaning.items.map(item=>item.name+' '+item.score+' / 5').join('　'),'grade-row');
         if(row.points<row.max)line.classList.add('missed');
       }
     }

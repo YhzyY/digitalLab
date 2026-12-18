@@ -5,9 +5,12 @@ const { createHash } = require('node:crypto');
 const { createClient, buildResult, createAttempt, currentAttempt, saveProgress, courseOperations } = require('./ilab.cjs');
 
 const correctKnowledge=Object.fromEntries(Object.values(cityAssessment.bank).map(q=>[q.step,q.correct]));
+const correctCoverage={bank:{problem:['shade'],method:['bank']},corner:{problem:['occlusion'],method:['corner']},glare:{problem:['glare'],method:['glare']}};
+const correctCleaning={temperature:['previous'],duplicate:['first'],time:['second']};
+const correctedCleaning={temperature:['zero','previous'],duplicate:['both','first'],time:['arrival','second']};
 const correctFrames={plane:'cgcs2000',height:'national85'};
 function draftWithQuiz(attempt) {
-  return {...structuredClone(attempt.draft),knowledge:{...correctKnowledge},referenceAnswers:{...correctFrames},
+  return {...structuredClone(attempt.draft),knowledge:{...correctKnowledge},referenceAnswers:{...correctFrames},coverageAnswers:structuredClone(correctCoverage),
     purposeAnswer:['traffic','water','facilities']};
 }
 
@@ -46,16 +49,64 @@ test('registry saves a partial identity, requires both task types, and restores 
   draft.tasks[10]=['segmented','building'];
   saveProgress(attempt,{draft});
   assert.deepEqual(attempt.draft.objectAssets,draft.objectAssets);
+  assert.equal(cityAssessment.preview(attempt.draft).rows[9].practice,0);
   draft.answers.push('transport');
   assert.throws(()=>saveProgress(attempt,{draft,action:{step:10}}),/第 10 步/);
-  draft.objectAssets.push({id:'BR-01',kind:'bridge',name:'景观桥',speed:30});
   draft.tasks[10].push('bridge','registry');
+  draft.objectAssets.push({...draft.objectAssets[0],id:'B-02'},{id:'BR-01',kind:'bridge',name:'',speed:30});
+  assert.throws(()=>saveProgress(attempt,{draft,action:{step:10}}),/一栋楼和一座桥/);
+  assert.equal(cityAssessment.preview(draft).rows[9].practice,0);
+  draft.objectAssets.pop();
+  draft.objectAssets.push({id:'BR-01',kind:'bridge',name:'景观桥',speed:30});
+  const withBoth=cityAssessment.preview(draft).rows[9];
+  assert.deepEqual([withBoth.theory,withBoth.practice,withBoth.points],[1,3,4]);
+  assert.equal(cityAssessment.mark(10,'A',draft).score,3);
   saveProgress(attempt,{draft,action:{step:10}});
+  assert.deepEqual(attempt.draft.objectAssets,draft.objectAssets);
+  const sensor=cityInspection.stations[0], [x,y,w,h]=sensor.hotspot;
+  draft.tasks[11]=[...cityInspection.criteria];
+  draft.inspectionBoxes={[sensor.id]:{x,y,w,h}};
+  saveProgress(attempt,{draft});
+  assert.equal(cityAssessment.preview(attempt.draft).rows[10].practice,1);
+  const invalid={...draft,answers:[...draft.answers,cityExperiment.steps[10].options[0][0]]};
+  assert.throws(()=>saveProgress(attempt,{draft:invalid,action:{step:11}}),/第 11 步/);
+  saveProgress(attempt,{resetStep:11});
+  assert.equal(attempt.draft.inspectionBoxes,undefined);
   assert.deepEqual(attempt.draft.objectAssets,draft.objectAssets);
   saveProgress(attempt,{resetStep:10});
   assert.equal(attempt.draft.objectAssets,undefined);
   assert.equal(attempt.draft.answers.length,9);
 });
+test('a two-round rover fix agrees with the field ledger and a short pole entry raises H',()=>{
+  const {simulateOccupation,reduceBaseline,evaluateRounds}=cityExperiment;
+  const point={x:-96,z:-40};
+  const {plane,height,fix}=simulateOccupation(point,2);
+  assert.deepEqual([plane,height],[.010,.016]);
+  assert.deepEqual(reduceBaseline(fix),{X:-96,Y:40,H:3.12});
+  assert.deepEqual(reduceBaseline(simulateOccupation(point,1.90).fix),{X:-96,Y:40,H:3.22});
+  const origin={dX:0,dY:0,dH:0};
+  assert.ok(evaluateRounds([origin,{dX:.012,dY:.016,dH:.03}],2).fix);
+  assert.equal(evaluateRounds([origin,{dX:.020,dY:.004,dH:0}],2).fix,null);
+  assert.equal(evaluateRounds([origin,{...origin,dH:.031}],2).fix,null);
+});
+
+test('photo hits and cleaning decisions earn points only once and permit corrections',()=>{
+  const device=cityInspection.stations[0].id;
+  const marks=['found-'+device,'logged-'+device];
+  assert.equal(cityInspection.grade([...marks,...marks]).score,1);
+  assert.equal(cityInspection.grade([marks[1]]).score,0);
+  assert.deepEqual(cityInspection.readBoxes({[device]:{x:0,y:0,w:100,h:100}}),{});
+  const {grade,read}=cityAssessment.cleaning;
+  const initial=read({temperature:['zero'],duplicate:['both'],time:['fake']});
+  assert.equal(grade(initial).score,0);
+  const revised=read(correctCleaning,initial);
+  assert.equal(grade(revised).score,13);
+  assert.deepEqual(read(correctedCleaning,revised),revised);
+  assert.equal(grade(correctCleaning).score,15);
+  assert.equal(grade(correctedCleaning).score,12);
+  assert.equal(grade({time:['second']}).complete,false);
+});
+
 const digest = value => createHash('md5').update(value, 'utf8').digest('hex').toUpperCase();
 
 test('encodes the query and signs the original ticket and tokens', async () => {
@@ -140,6 +191,10 @@ test('builds a full result with task evidence, actual operations and exactly 100
   const draft = draftWithQuiz(attempt);
   draft.purposes = [...draft.purposeAnswer];
   for (const step of steps) {
+    if(step.number===10)draft.objectAssets=[{id:'B-39',kind:'building',name:'东岸居民楼',usage:'住宅',floors:5},
+      {id:'BR-03',kind:'bridge',name:'临江桥',speed:30}];
+    if(step.number===11)draft.inspectionBoxes=Object.fromEntries(cityInspection.stations.map(({id,hotspot:[x,y,w,h]})=>[id,{x,y,w,h}]));
+    if(step.number===14)draft.cleaningAnswers=correctCleaning;
     if(step.number===13){
       draft.streamTime='14:58:37';
       draft.streamPose={azimuth:.56,elevation:.74,zoom:1.6,x:3,y:4,z:5,shiftY:0,street:false};
@@ -183,6 +238,18 @@ test('builds a full result with task evidence, actual operations and exactly 100
     draft.answers.push(step.options[0][0]);
     if (step.number === 4) draft.surveyPoints = fieldPoints;
     if (step.number === 1) draft.bounds = globalThis.citySurveyMap.presets[draft.answers[0]];
+    if (step.number===14) {
+      const pending=structuredClone(attempt);
+      const choices={temperature:['zero'],time:['second']};
+      saveProgress(pending,{draft:{...draft,answers:draft.answers.slice(0,-1),cleaningAnswers:choices}});
+      assert.throws(()=>saveProgress(pending,{draft:{...draft,cleaningAnswers:choices},action:{step:14}}),/第 14 步/);
+      saveProgress(pending,{draft,action:{step:14}});
+      assert.equal(cityAssessment.preview(pending.draft).rows[13].points,14);
+      assert.deepEqual(pending.records[13].cleaningAnswers.temperature,['zero','previous']);
+      saveProgress(pending,{resetStep:14});
+      assert.equal(pending.draft.cleaningAnswers,undefined);
+      assert.deepEqual(pending.draft.inspectionBoxes,draft.inspectionBoxes);
+    }
     const endedAt=attempt.createdAt+step.number*12000;
     saveProgress(attempt, { draft, action: { step: step.number, startedAt: endedAt - 10453, endedAt } });
     assert.equal(attempt.records.at(-1).endTime,endedAt);
@@ -197,18 +264,43 @@ test('builds a full result with task evidence, actual operations and exactly 100
   const payload = buildResult(attempt, 'test1', '10000');
   assert.equal(payload.status, 1);
   assert.equal(payload.score, 100);
-  assert.deepEqual(payload.ext_data,{knowledgeScore:30,practiceScore:60,reportScore:10});
-  assert.equal(cityAssessment.preview(attempt.draft).questions,20);
+  assert.deepEqual(payload.ext_data,{knowledgeScore:29,practiceScore:61,reportScore:10});
+  assert.equal(cityAssessment.preview(attempt.draft).questions,20+2*cityExperiment.coverageCasesForBounds(draft.bounds).length);
   assert.equal(cityAssessment.preview(attempt.draft).score,payload.score);
+  assert.equal(payload.steps[5].ext_data.knowledgeQuiz.score,5);
+  assert.equal(payload.steps[9].ext_data.knowledgeQuiz.practice,3);
+  assert.deepEqual(payload.steps[9].ext_data.objectAssets,draft.objectAssets);
+  assert.equal(payload.steps[10].ext_data.knowledgeQuiz,undefined);
+  assert.equal(payload.steps[10].ext_data.inspection.score,5);
+  assert.deepEqual(payload.steps[10].ext_data.inspection.boxes,draft.inspectionBoxes);
+  const corrected=structuredClone(attempt);
+  const correctedCoverage=structuredClone(correctCoverage);
+  correctedCoverage.bank.problem.unshift('gap');
+  correctedCoverage.glare.method.unshift('same');
+  corrected.records[5].coverageAnswers=corrected.draft.coverageAnswers=correctedCoverage;
+  const evidence=buildResult(corrected,'test1','10000');
+  assert.equal(evidence.score,98);
+  assert.equal(evidence.steps[5].score,3);
+  assert.equal(evidence.steps[5].ext_data.knowledgeQuiz.items[0].problemCorrect,false);
+  assert.equal(evidence.steps[5].ext_data.knowledgeQuiz.items.at(-1).methodCorrect,false);
+  assert.deepEqual(evidence.ext_data,{knowledgeScore:28,practiceScore:60,reportScore:10});
+  assert.equal(cityAssessment.preview(corrected.draft).score,evidence.score);
+  const oldCoverage=structuredClone(attempt);
+  delete oldCoverage.records[5].coverageAnswers;
+  delete oldCoverage.draft.coverageAnswers;
+  oldCoverage.records[5].knowledgeAnswer=oldCoverage.draft.knowledge[6]='B';
+  assert.equal(buildResult(oldCoverage,'test1','10000').score,99);
+  assert.equal(cityAssessment.preview(oldCoverage.draft).score,99);
   assert.equal(payload.steps[19].ext_data.reportSections.length,3);
   assert.doesNotMatch(JSON.stringify(payload),/逐点核对读数/);
   const missed=structuredClone(attempt);
-  missed.records[13].knowledgeAnswer=missed.draft.knowledge[14]='A';
+  missed.records[13].cleaningAnswers=missed.draft.cleaningAnswers=correctedCleaning;
   missed.draft.score=100;
   const regraded=buildResult(missed,'test1','10000');
   assert.equal(regraded.score,97);
-  assert.deepEqual(regraded.ext_data,{knowledgeScore:27,practiceScore:60,reportScore:10});
-  assert.equal(regraded.steps[13].ext_data.knowledgeQuiz.selected,'A');
+  assert.deepEqual(regraded.ext_data,{knowledgeScore:26,practiceScore:61,reportScore:10});
+  assert.deepEqual(regraded.steps[13].ext_data.knowledgeQuiz.items.map(item=>item.first),['zero','both','arrival']);
+  assert.equal(regraded.steps[13].ext_data.knowledgeQuiz.practice,12);
   assert.equal(regraded.steps[13].score,12);
   const preview=cityAssessment.preview(missed.draft);
   assert.deepEqual(preview.rows.map(row=>row.points),regraded.steps.map(step=>step.score));
@@ -573,14 +665,31 @@ test('coverage review cannot be applied until the three supplemental images are 
     draft.tasks[step.number] = globalThis.cityFieldwork.requirements[step.number].map(([id]) => id);
     saveProgress(attempt, {draft, action:{step:step.number}});
   }
+  assert.equal(cityAssessment.bank[6],undefined);
+  assert.equal(attempt.draft.coverageAnswers,undefined);
+  draft.coverageAnswers={bank:{problem:['gap'],method:['bank']},glare:{problem:['bad']}};
+  saveProgress(attempt,{draft});
+  assert.deepEqual(attempt.draft.coverageAnswers,{bank:{problem:['gap'],method:[]}});
+  draft.coverageAnswers=structuredClone(correctCoverage);
+  draft.coverageAnswers.bank.method=['same'];
   draft.tasks[6] = ['bank','corner'];
   saveProgress(attempt, {draft});
   assert.deepEqual(attempt.draft.tasks[6], ['bank','corner']);
   draft.answers.push('all');
   assert.throws(() => saveProgress(attempt, {draft, action:{step:6}}), /第 6 步/);
   draft.tasks[6].push('glare');
+  draft.knowledge[6]='A';
+  assert.throws(() => saveProgress(attempt, {draft, action:{step:6}}), /问题判断/);
+  draft.coverageAnswers=structuredClone(correctCoverage);
   saveProgress(attempt, {draft, action:{step:6}});
   assert.equal(attempt.draft.answers[5],'all');
+  assert.deepEqual(attempt.records[5].coverageAnswers.bank,{problem:['gap','shade'],method:['same','bank']});
+  assert.equal(attempt.records[5].knowledgeAnswer,undefined);
+  assert.equal(cityAssessment.preview(attempt.draft).rows[5].points,3);
+  assert.deepEqual(cityExperiment.resetStepProgress(attempt.draft,7).coverageAnswers,attempt.records[5].coverageAnswers);
+  saveProgress(attempt,{resetStep:6});
+  assert.equal(attempt.draft.coverageAnswers,undefined);
+  assert.equal(attempt.draft.answers.length,5);
 });
 
 test('flight image crop keeps the complete selected survey extent in image coordinates', () => {
@@ -610,6 +719,14 @@ test('coverage review only requires cases inside the saved manual survey boundar
   draft.tasks[6] = ['bank','glare'];
   saveProgress(attempt, {draft, action:{step:6}});
   assert.deepEqual(attempt.records[5].tasks,['bank','glare']);
+  assert.deepEqual(Object.keys(attempt.records[5].coverageAnswers),['bank','glare']);
+  const {grade}=cityAssessment.coverage;
+  assert.equal(grade(draft.bounds,correctCoverage,draft.tasks[6]).score,5);
+  const missed={bank:{problem:['gap','shade'],method:['bank']},glare:{problem:['shade','glare'],method:['glare']}};
+  assert.equal(grade(draft.bounds,missed,draft.tasks[6]).score,3);
+  for(const id of ['bank','glare'])missed[id].method.unshift('same');
+  assert.equal(grade(draft.bounds,missed,draft.tasks[6]).score,1);
+  assert.equal(grade(draft.bounds,missed,[]).complete,false);
 });
 
 test('photo alignment requires three registered control points after the photo matching stage', () => {
