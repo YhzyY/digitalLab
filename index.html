@@ -7,6 +7,28 @@
   <meta name="theme-color" content="#182f26">
   <link rel="icon" href="assets/station/marker.svg" type="image/svg+xml">
   <title>数字孪生城市虚拟仿真实验</title>
+  <link rel="preload" href="assets/station/studio.webp" as="image">
+  <link rel="preload" href="assets/survey-ortho-photo.jpg" as="image" fetchpriority="low">
+  <link rel="preload" href="assets/facade-atlas.webp" as="image" fetchpriority="low">
+  <style>
+    #lab-load {
+      position:fixed;inset:0;z-index:10000;display:grid;place-items:center;
+      margin:0;text-align:center;color:#fffdf6;font:16px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+      background:linear-gradient(#092629cf,#082527f5),#153433 url("assets/station/studio.webp") center / cover no-repeat;
+      --gold:#ffd16f;
+    }
+    #lab-load section {width:min(82vw,340px)}
+    #lab-load svg {display:block;margin:0 auto 24px;width:min(72vw,290px,58vh);height:auto}
+    #lab-load b {display:block;font-size:clamp(20px,3vw,26px);letter-spacing:.08em}
+    #lab-load p {margin:8px 0;color:#d5e6df;font-size:14px}
+    #lab-load i {display:block;overflow:hidden;height:3px;margin:24px 0 0;background:#d6efeb33}
+    #lab-load i::after {content:"";display:block;height:100%;background:var(--gold);transform:scaleX(var(--ready,.06));transform-origin:left;transition:transform .22s}
+    #lab-load .scan {animation:survey-scan 2s ease-in-out infinite alternate}
+    @keyframes survey-scan {from{transform:translateY(6px)}to{transform:translateY(100px)}}
+    #lab-load button {border:1px solid #e9f4ed99;background:#193c3b;border-radius:6px;padding:10px 24px;margin-top:16px;color:white}
+    #lab-load[data-error] :is(i,.scan) {display:none}
+    @media(prefers-reduced-motion:reduce){#lab-load .scan {animation:none;transform:translateY(100px)} #lab-load i::after {transition:none}}
+  </style>
   <link rel="stylesheet" href="lab.css">
   <link rel="stylesheet" href="survey-work.css">
   <link rel="stylesheet" href="fieldwork.css">
@@ -15,12 +37,12 @@
   <link rel="stylesheet" href="station.css">
   <link rel="stylesheet" href="instruments.css">
   <link rel="stylesheet" href="station-work.css">
+  <script src="assets/vendor/three.r186.min.js" defer></script>
   <script src="report-data.js" defer></script>
   <script src="report-pdf.js" defer></script>
   <script src="report-editor.js" defer></script>
   <script src="scope.js" defer></script>
   <script src="registry-data.js" defer></script>
-  <script src="assets/vendor/three.r186.min.js" defer></script>
   <script src="fire-scene.js" defer></script>
   <script src="traffic-incident.js" defer></script>
   <script src="flood-incident.js" defer></script>
@@ -54,6 +76,41 @@
   <script src="lab.js" defer></script>
 </head>
 <body>
-  <div id="app">正在打开实验…</div>
+  <div id="lab-load">
+    <section>
+      <svg viewBox="0 0 300 128" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke="#b3e2d7" stroke-width="1.5">
+        <path stroke="#ffd16f" d="M6 21V6h15M279 6h15v15M6 107v15h15m258 0h15v-15"/>
+        <g opacity=".45" stroke-dasharray="1 5"><path d="M26 39h248M26 68h248M26 96h248M54 16v96M102 16v96M150 16v96M198 16v96M246 16v96"/></g>
+        <path fill="#16393c" d="M36 94V65l17-6 14 5V36l20-8 14 6v35l12-4 15 6V50l18-6 14 5v27h20V57l17-6 14 6v21h10V40l16-6 16 6v54Z"/>
+        <path d="M53 59v35m14-30v30m0-58 20 6 14-8m-14 8v52m26-29v29m15-44 18 6 14-7m-14 7v19m34-18 17 6 14-6m-14 6v13m24-36 16 6 16-6m-16 6v48M28 94h244"/>
+        <path stroke="#8abdb2" stroke-dasharray="3 4" stroke-width="3" d="M74 47v35m6-33v32m54-21v12m6-10v10m88-21v30m16-29v28M42 71v16m144-21v8"/>
+        <path fill="#123334" d="M78 90q72-30 144 0v7H78Z"/>
+        <path stroke="#ffd16f" stroke-width="2" fill="#143638" d="M76 91q74-31 148 0v6h-9q-19-20-37 0h-5q-23-29-46 0h-5q-18-20-37 0h-9Z"/>
+        <path d="M86 104h26m12 0h39m9 0h22m-86 7h30m17 0h27m26-7h9"/>
+        <g class="scan" stroke="#ffd16f"><path d="M22 5h256" opacity=".75"/><path d="M150 0l5 5-5 5-5-5z" fill="#ffd16f"/></g>
+      </svg>
+      <div role="status"><b>实验加载中…</b><p>正在准备滨河测绘站</p></div>
+      <i aria-hidden="true"></i>
+      <button type="button" hidden>重新加载</button>
+    </section>
+  </div>
+  <div id="app"></div>
+  <script>
+    // Keep recovery available even if the deferred application bundle fails to load.
+    const loader=document.getElementById('lab-load');
+    const retryLoad=loader.querySelector('button');
+    retryLoad.onclick=()=>location.reload();
+    const slowLoad=setTimeout(()=>{retryLoad.hidden=false;},15000);
+    function openFailed(message,retry=true) {
+      clearTimeout(slowLoad);
+      loader.dataset.error='';
+      loader.querySelector('b').textContent='实验暂未打开';
+      loader.querySelector('p').textContent=message;
+      retryLoad.hidden=!retry;
+    }
+    document.addEventListener('DOMContentLoaded',()=>{
+      if (!loader.dataset.started) openFailed('实验程序未加载完成，请检查网络后重新加载。');
+    },{once:true});
+  </script>
 </body>
 </html>

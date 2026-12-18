@@ -193,7 +193,7 @@ function mountQualityWork({body,city,bounds,controls,checks,cameraView,retainedR
   if (initialReport&&rows.length===3) showReport(makeQualityReportImage(table));
   refresh();
 
-  const scene=city.mountAlignment({bounds,controls,cameraView,retainedResult,reuseProduct:true,overlays:[layer],
+  const scene=city.mountAlignment({bounds,controls,cameraView,retainedResult,refined,reuseProduct:true,overlays:[layer],
     updateSequence(_,project) {
       const placed=[];
       for (const {field,marker} of rows) {

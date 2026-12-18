@@ -128,7 +128,7 @@ function mountRegistryWork({body,city,bounds,controls,initialSelection,cameraVie
       refresh();
     });
   };
-  const model=city.mountAlignment({bounds,controls,cameraView,retainedResult,reuseProduct:true,overlays:[layer],
+  const model=city.mountAlignment({bounds,controls,cameraView,retainedResult,refined,reuseProduct:true,overlays:[layer],
     updateSequence(_,project) {
       for (const [id,button] of labels) {
         const object=byId.get(id);

@@ -478,7 +478,6 @@ button[aria-pressed="true"] { background: #deeee4; border-color: #8db5a2; font-w
 }
 .alignment-basemap > :is(img,canvas) { position: absolute; display: block; max-width: none; }
 .alignment-basemap > [hidden] { display: none; }
-.alignment-surface-colors { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .alignment-match-board[hidden] { display: none; }
 .alignment-match-board.is-departing .alignment-match-views { visibility: hidden; }
 .alignment-match-views { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-top: 5px; }

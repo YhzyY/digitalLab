@@ -15,7 +15,6 @@
 .station[data-place="studio"] { --set:url("assets/station/studio.webp"); }
 .station[data-place="field"] { --set:url("assets/station/field.webp"); }
 .station[data-place="aerial"] { --set:url("assets/station/aerial.webp"); }
-.station[data-place="station"] { --set:url("assets/station/station.webp"); }
 .station[data-place="console"] { --set:url("assets/station/console.webp"); --talk-set:var(--set); }
 .station-set,.playing[data-view=room] .workspace {
   position:absolute; width:var(--frame-w); height:var(--frame-h);

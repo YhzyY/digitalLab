@@ -1,6 +1,6 @@
 'use strict';
 
-function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, request, softwareRenderer=false}) {
+function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, request, reuseProduct=false, softwareRenderer=false}) {
   const T = THREE;
   const {minX,maxX,minZ,maxZ} = bounds;
   const {extent,orthophoto,imageCrop,roadsX,roadsZ,leftBank,rightBank,groundElevation,lake,shoreShape,lakeDistance,
@@ -41,9 +41,6 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
     left:-width*crop.x/crop.width+'px',top:-depth*crop.y/crop.height+'px'});
   Object.assign(basemap.style,{width:width+'px',height:depth+'px'});
   basemap.append(photo);
-  const colorCanvas=document.createElement('canvas');
-  colorCanvas.className='alignment-surface-colors';
-  colorCanvas.hidden=true;
   const aerialMaterial=new T.MeshBasicMaterial();
   function photoPlane(area, elevation, columns=1, rows=1, container=photoScene) {
     const {minX:left,maxX:right,minZ:north,maxZ:south}=area;
@@ -89,99 +86,101 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   }
   photoScene.updateMatrixWorld(true);
 
-  const sections=controls.map(()=>({positions:[],colors:[],features:[]}));
-  function closest(x,z) {
-    let nearest=0, distance=Infinity;
-    controls.forEach((point,index)=>{
-      const next=(x-point.x)**2+(z-point.z)**2;
-      if (next<distance) { nearest=index; distance=next; }
-    });
-    return nearest;
-  }
-  const edge=new T.Color('#83c9ef'), corner=new T.Color('#e7f1ff'), bank=new T.Color('#55c7d2');
-  const water=new T.Color('#4a98aa'), road=new T.Color('#879ea9'), ground=new T.Color('#6e9d85');
-  const facade=new T.Color('#a3bed8'), parkEdge=new T.Color('#9ad6be'), rail=new T.Color('#f4d79a');
-  function sample(x,y,z,c,section,kind) {
-    if (!sections.length || !inBounds(x,z)) return;
-    const {positions,colors,features}=sections[section ?? closest(x,z)];
-    positions.push(x-centre.x,y,z-centre.z);
-    colors.push(c.r,c.g,c.b);
-    if (kind) features.push({position:new T.Vector3(x,y,z),kind});
-  }
-  function contour(a,b,color,owner,kind,spacing=1.35) {
-    const count=Math.max(1,Math.ceil(Math.hypot(...a.map((value,i)=>b[i]-value))/spacing));
-    for (let i=0;i<count;i++) {
-      const [x,y,z]=a.map((value,j)=>T.MathUtils.lerp(value,b[j],i/count));
-      sample(x,y,z,color,owner,kind);
+  const sections=reuseProduct?[]:controls.map(()=>({positions:[],colors:[],features:[]}));
+  if (sections.length) {
+    function closest(x,z) {
+      let nearest=0, distance=Infinity;
+      controls.forEach((point,index)=>{
+        const next=(x-point.x)**2+(z-point.z)**2;
+        if (next<distance) { nearest=index; distance=next; }
+      });
+      return nearest;
     }
-  }
-  for (let row=minZ+1.8;row<maxZ;row+=3.4) for (let column=minX+1.4;column<maxX;column+=3.4) {
-    const x=column+Math.sin(row*3.12+column*1.94)*1.15;
-    const z=row+Math.sin(column*5.14-row*1.25)*1.18;
-    const river=isRiver(x,z);
-    const pond=lakeDistance(x,z)<=1;
-    const bridge=x>=1 && x<=71 && bridgeAt(z);
-    const onRoad=bridgeAt(z)||roadsX.some(road=>Math.abs(road-x)<=5.3);
-    const y=bridge ? bridgeHeight(x)+.23 : terrainHeight(x,z);
-    sample(x,y,z,onRoad?road:river||pond?water:ground);
-    if (bridge&&river) sample(x,terrainHeight(x,z),z,water);
-  }
-  for (let z=minZ;z<=maxZ;z+=1.6) {
-    for (const x of [leftBank(z),rightBank(z)]) {
-      if (!bridgeAt(z)) {
-        sample(x,groundElevation(x,z),bank,undefined,'bank');
+    const edge=new T.Color('#83c9ef'), corner=new T.Color('#e7f1ff'), bank=new T.Color('#55c7d2');
+    const water=new T.Color('#4a98aa'), road=new T.Color('#879ea9'), ground=new T.Color('#6e9d85');
+    const facade=new T.Color('#a3bed8'), parkEdge=new T.Color('#9ad6be'), rail=new T.Color('#f4d79a');
+    function sample(x,y,z,c,section,kind) {
+      if (!sections.length || !inBounds(x,z)) return;
+      const {positions,colors,features}=sections[section ?? closest(x,z)];
+      positions.push(x-centre.x,y,z-centre.z);
+      colors.push(c.r,c.g,c.b);
+      if (kind) features.push({position:new T.Vector3(x,y,z),kind});
+    }
+    function contour(a,b,color,owner,kind,spacing=1.35) {
+      const count=Math.max(1,Math.ceil(Math.hypot(...a.map((value,i)=>b[i]-value))/spacing));
+      for (let i=0;i<count;i++) {
+        const [x,y,z]=a.map((value,j)=>T.MathUtils.lerp(value,b[j],i/count));
+        sample(x,y,z,color,owner,kind);
       }
     }
-    for (const x of roadsX) for (const offset of [-5.3,5.3]) {
-      sample(x+offset,.62,z,road,undefined,'road');
+    for (let row=minZ+1.8;row<maxZ;row+=3.4) for (let column=minX+1.4;column<maxX;column+=3.4) {
+      const x=column+Math.sin(row*3.12+column*1.94)*1.15;
+      const z=row+Math.sin(column*5.14-row*1.25)*1.18;
+      const river=isRiver(x,z);
+      const pond=lakeDistance(x,z)<=1;
+      const bridge=x>=1 && x<=71 && bridgeAt(z);
+      const onRoad=bridgeAt(z)||roadsX.some(road=>Math.abs(road-x)<=5.3);
+      const y=bridge ? bridgeHeight(x)+.23 : terrainHeight(x,z);
+      sample(x,y,z,onRoad?road:river||pond?water:ground);
+      if (bridge&&river) sample(x,terrainHeight(x,z),z,water);
     }
-  }
-  for (const z of roadsZ) {
-    for (let x=minX;x<=maxX;x+=1.4) {
-      const bridge=x>=1 && x<=71;
-      for (const offset of [-6.45,6.45]) {
-        const y=bridge ? bridgeHeight(x) : .34;
-        sample(x,y+.24,z+offset,bridge?rail:road,undefined,bridge?'bridge':'road');
-        if (bridge) sample(x,y+1.12,z+offset,rail,undefined,'bridge');
+    for (let z=minZ;z<=maxZ;z+=1.6) {
+      for (const x of [leftBank(z),rightBank(z)]) {
+        if (!bridgeAt(z)) {
+          sample(x,groundElevation(x,z),bank,undefined,'bank');
+        }
+      }
+      for (const x of roadsX) for (const offset of [-5.3,5.3]) {
+        sample(x+offset,.62,z,road,undefined,'road');
       }
     }
-    for (const x of [leftBank(z),rightBank(z),(leftBank(z)+rightBank(z))/2]) {
-      contour([x,groundElevation(x,z-6.1),z-6.1],[x,bridgeHeight(x),z-6.1],rail,undefined,'bridge',.7);
-      contour([x,groundElevation(x,z+6.1),z+6.1],[x,bridgeHeight(x),z+6.1],rail,undefined,'bridge',.7);
+    for (const z of roadsZ) {
+      for (let x=minX;x<=maxX;x+=1.4) {
+        const bridge=x>=1 && x<=71;
+        for (const offset of [-6.45,6.45]) {
+          const y=bridge ? bridgeHeight(x) : .34;
+          sample(x,y+.24,z+offset,bridge?rail:road,undefined,bridge?'bridge':'road');
+          if (bridge) sample(x,y+1.12,z+offset,rail,undefined,'bridge');
+        }
+      }
+      for (const x of [leftBank(z),rightBank(z),(leftBank(z)+rightBank(z))/2]) {
+        contour([x,groundElevation(x,z-6.1),z-6.1],[x,bridgeHeight(x),z-6.1],rail,undefined,'bridge',.7);
+        contour([x,groundElevation(x,z+6.1),z+6.1],[x,bridgeHeight(x),z+6.1],rail,undefined,'bridge',.7);
+      }
     }
-  }
-  const lakeOwner=closest(lake.x,lake.z);
-  for (let i=0;i<112;i++) {
-    const angle=i*Math.PI/56, r=shoreShape(angle);
-    const x=r*lake.rx*Math.cos(angle), z=r*lake.rz*Math.sin(angle);
-    sample(lake.x+x,groundElevation(lake.x+x,lake.z+z),lake.z+z,bank,lakeOwner,'lake');
-    sample(lake.x+1.13*x,1.18,lake.z+1.13*z,parkEdge,lakeOwner,'lake');
-  }
-  for (const {x,z,w,d,h} of buildings) {
-    const owner=closest(x,z), top=buildingBase+h;
-    const corners=[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
-    for (const [i,[a,c]] of corners.entries()) {
-      const [b,d]=corners[(i+1)%4];
-      contour([a,top,c],[b,top,d],edge,owner,'building');
-      contour([a,.55,c],[a,top,c],corner,owner,'building',1.08);
-      for (let y=2.6;y<top;y+=2.5) contour([a,y,c],[b,y,d],facade,owner,null,2.1);
+    const lakeOwner=closest(lake.x,lake.z);
+    for (let i=0;i<112;i++) {
+      const angle=i*Math.PI/56, r=shoreShape(angle);
+      const x=r*lake.rx*Math.cos(angle), z=r*lake.rz*Math.sin(angle);
+      sample(lake.x+x,groundElevation(lake.x+x,lake.z+z),lake.z+z,bank,lakeOwner,'lake');
+      sample(lake.x+1.13*x,1.18,lake.z+1.13*z,parkEdge,lakeOwner,'lake');
     }
-    for (let xx=x-w/2+.9;xx<x+w/2;xx+=2.2) for (let zz=z-d/2+.9;zz<z+d/2;zz+=2.3) {
-      sample(xx,top,zz,facade,owner);
+    for (const {x,z,w,d,h} of buildings) {
+      const owner=closest(x,z), top=buildingBase+h;
+      const corners=[[x-w/2,z-d/2],[x+w/2,z-d/2],[x+w/2,z+d/2],[x-w/2,z+d/2]];
+      for (const [i,[a,c]] of corners.entries()) {
+        const [b,d]=corners[(i+1)%4];
+        contour([a,top,c],[b,top,d],edge,owner,'building');
+        contour([a,.55,c],[a,top,c],corner,owner,'building',1.08);
+        for (let y=2.6;y<top;y+=2.5) contour([a,y,c],[b,y,d],facade,owner,null,2.1);
+      }
+      for (let xx=x-w/2+.9;xx<x+w/2;xx+=2.2) for (let zz=z-d/2+.9;zz<z+d/2;zz+=2.3) {
+        sample(xx,top,zz,facade,owner);
+      }
     }
-  }
-  const treeVertex=new T.Vector3(), treePoint=new T.Vector3(), treeColor=new T.Color();
-  for (const {x,z,parts} of visibleTrees) {
-    const owner=closest(x,z);
-    for (const {geometry,matrix,tint} of parts) {
-      const {position}=geometry.attributes, index=geometry.index;
-      const count=index?.count??position.count;
-      for (let i=0;i<count;i+=9) {
-        treePoint.set(0,0,0);
-        for (let j=0;j<3;j++) treePoint.add(treeVertex.fromBufferAttribute(position,index?index.getX(i+j):i+j));
-        treePoint.multiplyScalar(1/3).applyMatrix4(matrix);
-        treeColor.set(tint).multiplyScalar(.69+(i%7)*.068);
-        sample(treePoint.x,treePoint.y,treePoint.z,treeColor,owner);
+    const treeVertex=new T.Vector3(), treePoint=new T.Vector3(), treeColor=new T.Color();
+    for (const {x,z,parts} of visibleTrees) {
+      const owner=closest(x,z);
+      for (const {geometry,matrix,tint} of parts) {
+        const {position}=geometry.attributes, index=geometry.index;
+        const count=index?.count??position.count;
+        for (let i=0;i<count;i+=9) {
+          treePoint.set(0,0,0);
+          for (let j=0;j<3;j++) treePoint.add(treeVertex.fromBufferAttribute(position,index?index.getX(i+j):i+j));
+          treePoint.multiplyScalar(1/3).applyMatrix4(matrix);
+          treeColor.set(tint).multiplyScalar(.69+(i%7)*.068);
+          sample(treePoint.x,treePoint.y,treePoint.z,treeColor,owner);
+        }
       }
     }
   }
@@ -210,6 +209,8 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
     const material=new T.PointsMaterial({vertexColors:true,map:dotTexture,alphaTest:.12,size:2.5,sizeAttenuation:false});
     section.mesh=new T.Points(geometry,material);
     cloud.add(section.mesh);
+    delete section.positions;
+    delete section.colors;
   }
 
   // Survey H includes the datum offset. Scene geometry uses local surface elevations.
@@ -264,14 +265,14 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
     };
   }
 
-  let patches, refinementParts, refinedFacade, refinedTerrain, canopyTiles, concreteTile, productRenderer;
+  let patches, concreteTile, productRenderer, refinedReady=false;
   let productFacade=null, productPhoto, terrainPhoto, transferDots, mappingProgress=0, refineFront=null;
   const scanFraction=.82, travelFraction=.12, featherFraction=.022;
   const meshFront={value:minX-1};
   let product='', lastPresentedProduct='', productElapsed=0, lastProductFrame=null, onProductComplete;
   let restoring=null, restoreRefinement=false;
 
-  function prepareMesh() {
+  function prepareMesh(finished=false) {
     if (patches) return;
     const white=new T.MeshLambertMaterial({color:'#e2ebef',side:T.DoubleSide,clippingPlanes:clipPlanes,
       polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
@@ -322,7 +323,7 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
           [{start:0,count:node.geometry.index.count,materialIndex:node===terrain?-2:-1}],
       })),
       ...bridgeParts,
-      ...visibleTrees.flatMap(({parts},treeIndex)=>parts.map(({matrix,tint},i)=>{
+      ...visibleTrees.flatMap(({parts},treeIndex)=>(finished?parts.slice(0,1):parts).map(({matrix,tint},i)=>{
         const geometry=i===1?crownGeometry:i?parts[i].geometry:trunkGeometry;
         const flower=['#ed95ae','#f9b9cc','#e0879a'].includes(tint);
         return {geometry,matrix,leaf: i ? foliageTiles[flower?4:treeIndex%4] : null,
@@ -330,10 +331,11 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       })),
     ];
     patches=collectMeshBuckets(sources).map(({geometry,delay,materialIndex})=>{
+      const color={geometry,materialIndex};
+      if (finished) return {color};
       const face=new T.Mesh(geometry,white), edges=new T.Mesh(geometry,wire);
-      const color={geometry,matrixWorld:new T.Matrix4(),materialIndex,visible:false};
       group.add(face,edges);
-      face.visible=edges.visible=color.visible=false;
+      face.visible=edges.visible=false;
       return {face,edges,color,delay,count:geometry.attributes.position.count};
     });
     for (const geometry of [terrain.geometry,trunkGeometry,crownGeometry,pierGeometry,bridgeBox]) geometry.dispose();
@@ -341,12 +343,11 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
 
   function collectMeshBuckets(sources) {
     const buckets=new Map();
-    const vertex=new T.Vector3(), normal=new T.Vector3(), normalMatrix=new T.Matrix3();
+    const vertex=new T.Vector3();
     for (const node of sources) {
       const {geometry}=node;
       const {position,uv}=geometry.attributes;
       const indices=geometry.index?.array;
-      if (node.rounded) normalMatrix.getNormalMatrix(node.matrix);
       for (const {start,count,materialIndex} of node.faces) for (let i=start;i<start+count;i+=3) {
         const triangle=[i,i+1,i+2].map(offset=>indices?.[offset]??offset).map(index=>{
           let u=uv.getX(index), v=uv.getY(index);
@@ -356,12 +357,7 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
             v=1-(top+(1-v)*size)/1055;
           }
           vertex.fromBufferAttribute(position,index);
-          let shade=1;
-          if (node.rounded) {
-            normal.copy(vertex).applyNormalMatrix(normalMatrix);
-            shade=.63+.37*Math.max(0,.83*normal.y-.44*normal.x+.34*normal.z);
-          }
-          return [...vertex.applyMatrix4(node.matrix).toArray(),u,v,shade];
+          return [...vertex.applyMatrix4(node.matrix).toArray(),u,v];
         });
         const x=triangle.map(p=>p[0]), z=triangle.map(p=>p[2]);
         if (Math.max(...x)<minX || Math.min(...x)>maxX || Math.max(...z)<minZ || Math.min(...z)>maxZ) continue;
@@ -369,9 +365,10 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
         const v=clamp01((z[0]+z[1]+z[2]-3*minZ)/(3*depth));
         const column=Math.min(5,Math.floor(u*6)), row=Math.min(3,Math.floor(v*4));
         const key=[column,row,materialIndex].join(',');
-        if (!buckets.has(key)) buckets.set(key,{xyz:[],uv:[],shade:[],delay:(column/5*.67+row/3*.33)*.52,materialIndex});
+        if (!buckets.has(key)) buckets.set(key,{xyz:[],uv:[],delay:(column/5*.67+row/3*.33)*.52,materialIndex});
         const bucket=buckets.get(key);
         let polygon=triangle;
+        if (Math.min(...x)<minX||Math.max(...x)>maxX||Math.min(...z)<minZ||Math.max(...z)>maxZ)
         for (const [axis,edge,sign] of [[0,minX,1],[0,maxX,-1],[2,minZ,1],[2,maxZ,-1]]) {
           const next=[];
           for (let j=0;j<polygon.length;j++) {
@@ -385,18 +382,16 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
           }
           polygon=next;
         }
-        for (let j=1;j<polygon.length-1;j++) for (const [x,y,z,u,v,shade] of [polygon[0],polygon[j],polygon[j+1]]) {
+        for (let j=1;j<polygon.length-1;j++) for (const [x,y,z,u,v] of [polygon[0],polygon[j],polygon[j+1]]) {
           bucket.xyz.push(x,y,z);
           bucket.uv.push(u,v);
-          bucket.shade.push(shade);
         }
       }
     }
-    return [...buckets.values()].filter(({xyz})=>xyz.length).map(({xyz,uv,shade,delay,materialIndex})=>{
+    return [...buckets.values()].filter(({xyz})=>xyz.length).map(({xyz,uv,delay,materialIndex})=>{
       const geometry=new T.BufferGeometry();
       geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
       geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-      geometry.setAttribute('shade',new T.Float32BufferAttribute(shade,1));
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
       return {geometry,delay,materialIndex};
@@ -404,15 +399,8 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   }
 
   function prepareRefinement() {
-    if (refinementParts) return;
-    const canopy=canopyGeometry(12,8), branch=canopyGeometry(8,5);
+    if (refinedReady) return;
     const trim=new T.BoxGeometry();
-    const foliage=visibleTrees.flatMap(({parts},tree)=>parts.slice(1).map(({matrix,tint},i)=>{
-      const geometry=i?branch:canopy;
-      const flowering=['#ed95ae','#f9b9cc','#e0879a'].includes(tint);
-      return {geometry,matrix,rounded:true,
-        faces:[{start:0,count:geometry.index.count,materialIndex:flowering?'crown-bloom':`crown-${(tree+i)%3}`}]};
-    }));
     const roofDetails=buildings.flatMap(({x,z,w,d,h})=>{
       const y=h+buildingBase;
       const rail=.30, height=.29;
@@ -425,26 +413,31 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
         faces:[{start:0,count:trim.index.count,materialIndex:'#b8b3a5'}],
       }));
     });
-    refinementParts=collectMeshBuckets([...foliage,...roofDetails]).map(({geometry,materialIndex})=>({
-      geometry,materialIndex,matrixWorld:new T.Matrix4(),refined:true,
-    }));
-    for (const geometry of [canopy,branch,trim]) geometry.dispose();
-    canopyTiles=Object.fromEntries([
+    const roof=collectMeshBuckets(roofDetails);
+    trim.dispose();
+    const tiles=Object.fromEntries([
       ['crown-0',[71,94,50]],['crown-1',[91,108,54]],['crown-2',[64,85,56]],['crown-bloom',[125,87,96]],
     ].map(([id,color])=>[id,makeCanopyTile(color)]));
-    refinedTerrain=makeRefinedTerrain();
-    refinedFacade=makeRefinedFacade();
     productRenderer.addLayer([
       ...patches.map(({color})=>color).filter(({materialIndex})=>materialIndex>=0||materialIndex===-2),
-      ...refinementParts,
-    ],{refined:true,refinedTerrain,refinedFacade,canopyTiles});
-    // Keep a second, smaller canopy mesh for software-rendered camera movement.
-    const smallCanopy=canopyGeometry(6,4);
-    const simplified=collectMeshBuckets(foliage.filter((_,index)=>index%3===0).map(part=>({...part,geometry:smallCanopy,
-      faces:[{...part.faces[0],count:smallCanopy.index.count}]})));
-    productRenderer.addLayer(simplified,{refined:true,refinedTerrain,refinedFacade,canopyTiles,lowDetail:true});
-    simplified.forEach(({geometry})=>geometry.dispose());
-    smallCanopy.dispose();
+      ...roof,
+    ],{refined:true,refinedTerrain:makeRefinedTerrain(),refinedFacade:makeRefinedFacade()});
+    roof.forEach(({geometry})=>geometry.dispose());
+
+    // Group the existing tree transforms by mesh and tile, retaining each tree's hue.
+    const crowns=new Map(), branches=new Map();
+    visibleTrees.forEach(({parts},tree)=>parts.slice(1).forEach(({matrix,tint},i)=>{
+      const flowering=['#ed95ae','#f9b9cc','#e0879a'].includes(tint);
+      const id=flowering?'crown-bloom':'crown-'+((tree+i)%3);
+      const instances=i?branches:crowns;
+      if (!instances.has(id)) instances.set(id,[]);
+      instances.get(id).push(matrix);
+    }));
+    const planes=minX===extent.minX&&maxX===extent.maxX&&minZ===extent.minZ&&maxZ===extent.maxZ?null:clipPlanes;
+    productRenderer.addCanopies(canopyGeometry(12,8),tiles,crowns,planes);
+    productRenderer.addCanopies(canopyGeometry(8,5),tiles,branches,planes);
+    if (softwareRenderer) productRenderer.addCanopies(canopyGeometry(6,4),tiles,crowns,planes,true);
+    refinedReady=true;
   }
 
   function canopyGeometry(columns,rows) {
@@ -476,7 +469,7 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   function makeRefinedTerrain() {
     const tile=document.createElement('canvas');
     const w=tile.width=terrainPhoto.width, h=tile.height=terrainPhoto.height;
-    const ctx=tile.getContext('2d');
+    const ctx=tile.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(terrainPhoto,0,0);
     const sx=w/(extent.maxX-extent.minX), sz=h/(extent.maxZ-extent.minZ);
     ctx.setTransform(sx,0,0,sz,-extent.minX*sx,-extent.minZ*sz);
@@ -601,7 +594,7 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
   function buildTerrainPhoto() {
     const canvas=document.createElement('canvas');
     const w=canvas.width=photo.naturalWidth, h=canvas.height=photo.naturalHeight;
-    const ctx=canvas.getContext('2d');
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
     ctx.drawImage(productPhoto,0,0);
     const pixelX=x=>(x-extent.minX)*w/(extent.maxX-extent.minX);
     const pixelZ=z=>(z-extent.minZ)*h/(extent.maxZ-extent.minZ);
@@ -667,24 +660,26 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
     });
   }
 
-  async function loadProductTextures() {
+  async function loadProductTextures(restored=false) {
     const [ready,facade]=await Promise.all([photosReady,facadesReady]);
     if (!ready||disposed) return false;
     productFacade=facade;
     if (!productPhoto) buildTrafficFreePhoto();
     terrainPhoto??=buildTerrainPhoto();
     if (!concreteTile) prepareConcreteTile();
-    if (!transferDots) prepareTransferDots();
     if (!productRenderer) {
+      if (!restored) prepareTransferDots();
       productRenderer=createReconstructionRenderer({group,bounds,photo:productPhoto,terrain:terrainPhoto,
         facade:productFacade,concrete:concreteTile,dots:transferDots,scanFraction,travelFraction,featherFraction,softwareRenderer});
-      productRenderer.addLayer(patches.map(({color})=>color));
+      const surfaces=patches.map(({color})=>color);
+      productRenderer.addLayer(restoreRefinement?surfaces.filter(({materialIndex:id})=>id===-1||typeof id==='string'):surfaces);
+      transferDots=null;
     }
     return true;
   }
 
   function updateProduct(time) {
-    if (!product) return false;
+    if (!product||product==='loading') return false;
     const refining=product==='refining';
     const moving=refining||product==='growing-mesh'||product==='mapping-texture';
     if (!moving&&product===lastPresentedProduct) return false;
@@ -706,12 +701,12 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
     mappingProgress=mapping?progress:0;
     const attachedX=attachmentFront(progress);
     meshFront.value=mapping?attachedX-width*featherFraction:minX-1;
-    for (const {face,edges,color,delay,count} of patches) {
+    for (const {face,edges,color,delay,count} of patches||[]) {
+      if (!face) continue;
       const local=clamp01((progress-delay)/(1-delay));
       const vertices=growing?Math.floor(local*count/3)*3:count;
       face.geometry.setDrawRange(0,vertices);
-      const {min,max}=color.geometry.boundingBox;
-      color.visible=finished||mapping&&min.x<attachedX;
+      const {max}=color.geometry.boundingBox;
       face.visible=edges.visible=vertices>0&&!finished&&(!mapping||max.x>attachedX-width*featherFraction);
       face.material.transparent=mapping;
       face.material.depthWrite=!mapping;
@@ -754,162 +749,55 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       progress:mappingProgress,front:refining?refineFront:refined?Infinity:null,refining,reduced,lowDetail});
   }
 
-  function framePhoto(canvas,camera,facade,surfaces,limit=Infinity,front=null) {
+  // Only the matching exercise captures camera views on a 2D canvas.
+  // Mesh mapping and refinement run exclusively in the WebGL renderer.
+  function framePhoto(canvas,camera,facade) {
     const {width:w,height:h}=canvas;
     const ctx=canvas.getContext('2d');
-    ctx.clearRect(0,0,w,h);
-    if (!surfaces) {
-      ctx.fillStyle='#dbe6e5';
-      ctx.fillRect(0,0,w,h);
-    }
-    const pattern=facade && ctx.createPattern(facade,'repeat');
-    const concrete=surfaces&&concreteTile&&ctx.createPattern(concreteTile,'repeat');
-    const detailedPattern=front!==null&&ctx.createPattern(refinedFacade,'repeat');
-    if (detailedPattern) detailedPattern.setTransform(new DOMMatrix().scale(
-      (facade?.width||1)/refinedFacade.width,(facade?.height||1)/(2*refinedFacade.height)));
+    ctx.fillStyle='#dbe6e5';
+    ctx.fillRect(0,0,w,h);
+    const pattern=facade&&ctx.createPattern(facade,'repeat');
     const transform=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     const triangles=[];
     const vector=new T.Vector4();
-    const feather=width*featherFraction;
-    const solidLimit=limit-feather;
-    const deckMasks=new Map();
-    if (surfaces) for (const z of roadsZ) {
-      const start=Math.max(minX,1), end=Math.min(maxX,71,solidLimit);
-      const near=Math.max(minZ,z-6.45), far=Math.min(maxZ,z+6.45);
-      if (start>=end||near>=far) continue;
-      const edges=[start,...[20,58].filter(x=>x>start&&x<end),end];
-      const shape=new Path2D();
-      shape.rect(0,0,w,h);
-      let first=true;
-      for (const [x,z] of [...edges.map(x=>[x,near]),...edges.reverse().map(x=>[x,far])]) {
-        vector.set(x,bridgeHeight(x)+.075,z,1).applyMatrix4(transform);
-        if (vector.w<=1) break;
-        const px=(1+vector.x/vector.w)*w/2, py=(1-vector.y/vector.w)*h/2;
-        if (first) shape.moveTo(px,py);
-        else shape.lineTo(px,py);
-        first=false;
-      }
-      shape.closePath();
-      deckMasks.set(z,shape);
-    }
-    for (const mesh of surfaces||photoScene.children) {
-      const {materialIndex,refined}=mesh;
-      const leaf=materialIndex==='leaf', cement=materialIndex==='concrete'||materialIndex==='pier';
-      const crown=refined&&canopyTiles[materialIndex];
-      const {geometry}=mesh, {position,uv,shade:vertexShade,normal}=geometry.attributes;
-      if (front!==null&&(leaf&&geometry.boundingBox.max.x<=front||refined&&geometry.boundingBox.min.x>=front)) continue;
+    for (const mesh of photoScene.children) {
+      const {geometry}=mesh, {position,uv}=geometry.attributes;
       const projection=transform.clone().multiply(mesh.matrixWorld);
-      const walls=surfaces?materialIndex>=0:Array.isArray(mesh.material);
-      const source=cement?concreteTile:crown||photo;
-      const sourceWidth=walls?(facade?.width||1):(source.naturalWidth||source.width);
-      const sourceHeight=walls?(facade?.height||1):(source.naturalHeight||source.height);
+      const walls=Array.isArray(mesh.material);
+      const sourceWidth=walls?(facade?.width||1):photo.naturalWidth;
+      const sourceHeight=walls?(facade?.height||1):photo.naturalHeight;
       const project=(wx,wy,wz,u,v)=>{
         vector.set(wx,wy,wz,1).applyMatrix4(projection);
         if (vector.w<1) return null;
-        return {x:(1+vector.x/vector.w)*w/2,y:(1-vector.y/vector.w)*h/2,depth:vector.w,u,v,wx,wy,wz};
+        return {x:(1+vector.x/vector.w)*w/2,y:(1-vector.y/vector.w)*h/2,depth:vector.w,u,v};
       };
       const vertices=Array.from({length:position.count},(_,index)=>project(
         position.getX(index),position.getY(index),position.getZ(index),
         uv.getX(index)*sourceWidth,(1-uv.getY(index))*sourceHeight));
-      function clipX(polygon,edge,sign) {
-        const clipped=[];
-        for (let j=0;j<polygon.length;j++) {
-          const p=polygon[j],q=polygon[(j+1)%polygon.length];
-          const before=(p.wx-edge)*sign>=0, after=(q.wx-edge)*sign>=0;
-          if (before) clipped.push(p);
-          if (before!==after) {
-            const t=(edge-p.wx)/(q.wx-p.wx);
-            const at=key=>T.MathUtils.lerp(p[key],q[key],t);
-            clipped.push(project(edge,at('wy'),at('wz'),at('u'),at('v')));
-          }
-        }
-        return clipped;
-      }
-      const index=geometry.index?.array;
-      const groups=!surfaces&&walls?geometry.groups:
-        [{start:0,count:index?.length??position.count,materialIndex}];
+      const index=geometry.index.array;
+      const groups=walls?geometry.groups:[{start:0,count:index.length}];
       for (const {start,count,materialIndex} of groups) for (let i=start;i<start+count;i+=3) {
-        const [a,b,c]=index?[vertices[index[i]],vertices[index[i+1]],vertices[index[i+2]]]:
-          [vertices[i],vertices[i+1],vertices[i+2]];
+        const a=vertices[index[i]], b=vertices[index[i+1]], c=vertices[index[i+2]];
         if (!a || !b || !c || Math.max(a.x,b.x,c.x)<0 || Math.min(a.x,b.x,c.x)>w ||
             Math.max(a.y,b.y,c.y)<0 || Math.min(a.y,b.y,c.y)>h) continue;
         if ((b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y)>=-.01) continue;
-        const first=Math.min(a.wx,b.wx,c.wx), last=Math.max(a.wx,b.wx,c.wx);
-        if (first>limit) continue;
-        const polygon=[a,b,c];
-        const tint=!leaf&&!cement&&!crown&&typeof materialIndex==='string'?materialIndex:null;
-        const shade=crown?(vertexShade.getX(i)+vertexShade.getX(i+1)+vertexShade.getX(i+2))/3:
-          (tint||leaf||cement)&&normal ? .72+.28*Math.max(0,.72*normal.getY(i)-.4*normal.getX(i)+.35*normal.getZ(i)) : 1;
-        const terrain=materialIndex===-2;
-        const emitFace=(points,opacity,detailed=false)=>{
-          for (let j=1;j<points.length-1;j++) {
-            const [a,b,c]=[points[0],points[j],points[j+1]];
-            triangles.push({a,b,c,walls,materialIndex,tint,leaf,cement,shade,opacity,detailed,crown,
-              depth:(a.depth+b.depth+c.depth)/3});
-          }
-        };
-        if (front!==null) {
-          if (refined||walls||terrain) {
-            if (last<=front) emitFace(polygon,1,true);
-            else if (first<front) emitFace(clipX(polygon,front,-1),1,true);
-          }
-          if (!refined) {
-            if (!leaf&&!walls&&!terrain||first>=front) emitFace(polygon,1);
-            else if (last>front) emitFace(clipX(polygon,front,1),1);
-          }
-          continue;
-        }
-        if (last<=solidLimit) {
-          emitFace(polygon,1);
-          continue;
-        }
-        if (first<solidLimit) emitFace(clipX(polygon,solidLimit,-1),1);
-        // These sub-pixel slices follow the same width as the settled dots' fade.
-        const slices=6;
-        for (let slice=0;slice<slices;slice++) {
-          const left=solidLimit+feather*slice/slices;
-          const right=solidLimit+feather*(slice+1)/slices;
-          if (last<=left||first>right) continue;
-          emitFace(clipX(clipX(polygon,left,1),right,-1),1-smooth((slice+.5)/slices));
-        }
+        triangles.push({a,b,c,walls,materialIndex,depth:(a.depth+b.depth+c.depth)/3});
       }
     }
-    // Draw the world-space faces in camera depth order using the source texture coordinates.
     triangles.sort((a,b)=>b.depth-a.depth);
-    const solidColor=new T.Color();
-    for (const {a,b,c,walls,materialIndex,tint,leaf,cement,shade,opacity,detailed,crown} of triangles) {
+    for (const {a,b,c,walls,materialIndex} of triangles) {
       const u=b.u-a.u,v=b.v-a.v,s=c.u-a.u,t=c.v-a.v, determinant=u*t-s*v;
-      if (!determinant&&!tint) continue;
+      if (!determinant) continue;
       ctx.save();
-      ctx.globalAlpha=opacity;
-      if (materialIndex==='pier') {
-        const z=(a.wz+b.wz+c.wz)/3;
-        const mask=deckMasks.get(roadsZ.find(road=>Math.abs(z-road)<6.45));
-        if (mask) ctx.clip(mask,'evenodd');
-      }
       ctx.beginPath();
       const cx=(a.x+b.x+c.x)/3, cy=(a.y+b.y+c.y)/3;
-      const points=[a,b,c];
-      // Overlap the edges by a fraction of a pixel so antialiasing cannot expose the background between faces.
-      for (let i=0;i<3;i++) {
-        const {x,y}=points[i];
-        if (detailed) {
-          const prev=points[(i+2)%3], next=points[(i+1)%3];
-          const before=Math.hypot(x-prev.x,y-prev.y)||1, after=Math.hypot(x-next.x,y-next.y)||1;
-          const ux=(prev.y-y)/before, uy=(x-prev.x)/before;
-          const vx=(y-next.y)/after, vy=(next.x-x)/after;
-          const offset=(materialIndex===-2?.85:.48)/Math.max(.34,1+ux*vx+uy*vy);
-          ctx.lineTo(x+offset*(ux+vx),y+offset*(uy+vy));
-        } else {
-          const distance=Math.hypot(x-cx,y-cy)||1;
-          ctx.lineTo(x+.9*(x-cx)/distance,y+.9*(y-cy)/distance);
-        }
+      // A subpixel overlap prevents seams between adjacent photo triangles.
+      for (const {x,y} of [a,b,c]) {
+        const distance=Math.hypot(x-cx,y-cy)||1;
+        ctx.lineTo(x+.9*(x-cx)/distance,y+.9*(y-cy)/distance);
       }
       ctx.closePath();
-      if (tint) {
-        ctx.fillStyle=solidColor.set(tint).multiplyScalar(shade).getStyle();
-        ctx.fill();
-      } else if (walls && !pattern && !detailed) {
+      if (walls && !pattern) {
         ctx.fillStyle=materialIndex?'#aaa9a0':'#d0cbbf';
         ctx.fill();
       } else {
@@ -918,26 +806,13 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
         const bx=(xx*u-x*s)/determinant, by=(yy*u-y*s)/determinant;
         ctx.clip();
         ctx.setTransform(ax,ay,bx,by,a.x-ax*a.u-bx*a.v,a.y-ay*a.u-by*a.v);
-        if (walls||cement) {
-          ctx.fillStyle=cement?concrete:detailed?detailedPattern:pattern;
-          if (!detailed&&!cement&&materialIndex>0) ctx.globalAlpha*=.88;
+        if (walls) {
+          ctx.fillStyle=pattern;
+          if (materialIndex>0) ctx.globalAlpha=.88;
           const left=Math.min(a.u,b.u,c.u), top=Math.min(a.v,b.v,c.v);
           const width=Math.max(a.u,b.u,c.u)-left+120, height=Math.max(a.v,b.v,c.v)-top+120;
           ctx.fillRect(left-60,top-60,width,height);
-          const darkness=cement?(1-shade)*.62:detailed&&materialIndex>0?.17:0;
-          if (darkness) {
-            ctx.fillStyle='rgba(36,46,47,'+darkness+')';
-            ctx.fillRect(left-60,top-60,width,height);
-          }
-        } else {
-          ctx.drawImage(crown||(materialIndex===-2?(detailed?refinedTerrain:terrainPhoto):surfaces?productPhoto:photo),0,0);
-          if (leaf||crown) {
-            ctx.resetTransform();
-            ctx.fillStyle='rgba(24,32,27,'+(1-shade)+')';
-            ctx.fillRect(Math.min(a.x,b.x,c.x)-1,Math.min(a.y,b.y,c.y)-1,
-              Math.max(a.x,b.x,c.x)-Math.min(a.x,b.x,c.x)+2,Math.max(a.y,b.y,c.y)-Math.min(a.y,b.y,c.y)+2);
-          }
-        }
+        } else ctx.drawImage(photo,0,0);
       }
       ctx.restore();
     }
@@ -973,7 +848,8 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       const p=position.clone().project(camera);
       return {u:(p.x+1)/2,v:(1-p.y)/2};
     }
-    return controls.map(({x,z,name,surface,elevation},index)=>{
+    const rounds=[];
+    for (const [index,{x,z,name,surface,elevation}] of controls.entries()) {
       const building=buildingAt(x,z);
       const kind=surface==='桥面' ? '桥梁' : building ? '楼栋'
         : lakeDistance(x,z)<1.4 ? '景观湖' : x>leftBank(z)-6 && x<rightBank(z)+6 ? '河道与岸线' : '街道与周边';
@@ -985,7 +861,11 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       const distance=point=>Math.hypot(point.x-x,point.z-z);
       const near=sections[index].features.filter(({position})=>distance(position)<radius*.49);
       const features=near.filter((_,i)=>i%Math.max(1,Math.ceil(near.length/145))===0);
-      const views=angles.map(({name:angle,offset})=>{
+      const views=[];
+      for(const {name:angle,offset} of angles) {
+        // Keep navigation and the loading animation responsive between camera captures.
+        await new Promise(resolve=>setTimeout(resolve,0));
+        if (disposed) return null;
         camera.position.set(focusX+offset[0]*radius,offset[1]*radius,focusZ+offset[2]*radius);
         camera.up.set(0,offset[2]===0?0:1,offset[2]===0?-1:0);
         camera.lookAt(focusX,building ? building.h*.32 : .7,focusZ);
@@ -1005,18 +885,20 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
         const anchor=project(new T.Vector3(x,elevation,z));
         canvas.setAttribute('role','img');
         canvas.setAttribute('aria-label',name+'附近的'+kind+'，'+angle);
-        return {name:angle,canvas,matches,anchor};
-      });
+        views.push({name:angle,canvas,matches,anchor});
+      }
       const counts=new Map();
       for (const {matches} of views) for (const {position} of matches) {
         counts.set(position,(counts.get(position)||0)+1);
       }
       for (const view of views) view.matches=view.matches.filter(({position})=>counts.get(position)>=2);
-      return {name,kind,views};
-    });
+      rounds.push({name,kind,views});
+    }
+    return rounds;
   }
 
   function update(time) {
+    if (product==='refined' && lastPresentedProduct===product) return false;
     let progress=1, imageBrightness=state==='located'?.68:1;
     frame=null;
     if (state==='joining') {
@@ -1072,11 +954,28 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       line.quaternion.setFromUnitVectors(up,delta.normalize());
       line.scale.y=length;
     }
-    return updateProduct(time)||state==='joining'||state==='landing';
+    const moving=updateProduct(time);
+    if (product==='refined' && patches) {
+      // The final GPU buffers no longer need the white mesh or the photo cameras.
+      const materials=new Set();
+      for (const {face,edges,color} of patches) {
+        color.geometry.dispose();
+        if (!face) continue;
+        materials.add(face.material);
+        materials.add(edges.material);
+        group.remove(face,edges);
+      }
+      materials.forEach(material=>material.dispose());
+      patches=null;
+      photoScene.children.forEach(mesh=>mesh.geometry.dispose());
+      photoScene.clear();
+      terrainPhoto=null;
+    }
+    return moving||state==='joining'||state==='landing';
   }
   return {
-    update, worldPoint, captureControlViews, basemap, projectBasemap,
-    colorCanvas, projectProductColors,
+    group, update, worldPoint, captureControlViews, basemap, projectBasemap,
+    projectProductColors,
     controlPoint: index=>groundPoints[index],
     located: ()=>state==='located',
     modelKind: ()=>product||(sections.some(({mesh})=>mesh.visible)?'sparse':''),
@@ -1099,10 +998,10 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       if (product==='refined'||(!refined&&product==='textured')) return Promise.resolve(true);
       restoreRefinement ||= refined;
       if (restoring) return restoring;
-      prepareMesh();
-      product='mesh';
+      prepareMesh(refined);
+      product=refined?'loading':'mesh';
       request();
-      restoring=loadProductTextures().then(ready=>{
+      restoring=loadProductTextures(true).then(ready=>{
         if (!ready||disposed) return false;
         if (restoreRefinement) prepareRefinement();
         product=restoreRefinement?'refined':'textured';
@@ -1135,17 +1034,13 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
       request();
     },
     setVisible(visible) {
-      group.visible=visible;
-      if (!visible) {
-        basemap.remove();
-        colorCanvas.remove();
-      }
+      if (visible) {if (!group.parent) scene.add(group);}
+      else {group.removeFromParent();basemap.remove();}
     },
     dispose() {
       disposed=true;
       productRenderer?.dispose();
       basemap.remove();
-      colorCanvas.remove();
       scene.remove(group);
       const geometries=new Set(), materials=new Set([...facadeMaterials,aerialMaterial,tetherMaterial]);
       for (const container of [group,photoScene]) container.traverse(o=>{
@@ -1153,7 +1048,6 @@ function createAlignmentScene({scene, bounds, controls, trees, clipPlanes, reque
         if (o.material) (Array.isArray(o.material)?o.material:[o.material]).forEach(material=>materials.add(material));
       });
       geometries.forEach(item=>item.dispose());
-      refinementParts?.forEach(({geometry})=>geometry.dispose());
       materials.forEach(item=>item.dispose());
       textures.forEach(item=>item.dispose());
     },

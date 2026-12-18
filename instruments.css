@@ -17,8 +17,8 @@
 .playing[data-view=room] .workspace .map { position:absolute; overflow:hidden;}
 .playing[data-view=room][data-place=console] .map { inset:9.9% 18.25% 32.4% 18.25%;background:#14292a;}
 .playing[data-view=room][data-place=field] .map { inset:50% 28.25% 10.5% 28%; border-radius:4px; }
-.playing[data-view=room]:is([data-place=studio],[data-place=station]) .map { inset:29% 8% 2% 4%; }
-.playing[data-view=room]:is([data-place=studio],[data-place=station]) .map .interactive-city {background:transparent!important;}
+.playing[data-view=room][data-place=studio] .map { inset:29% 8% 2% 4%; }
+.playing[data-view=room][data-place=studio] .map .interactive-city {background:transparent!important;}
 .playing[data-view=room]:is([data-step="1"],[data-step="2"],[data-step="3"],[data-step="5"],[data-step="6"]) .map { display:none; }
 .playing[data-view=blocked] .workspace {position:absolute;inset:0;justify-content:center; align-items:center;width:100%;height:100%;}
 .playing[data-view=blocked] .map {display:none;}

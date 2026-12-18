@@ -247,7 +247,9 @@ function renderHome(lastStep) {
   bindStepReset(lastStep>0 && lastStep<=next ? lastStep : next);
   city ??= createCityView();
   city.root.hidden = false;
-  root.querySelector('.hero-preview').prepend(city.root);
+  const preview=root.querySelector('.hero-preview');
+  preview.prepend(city.root);
+  if (!city.root.dataset.modelReady) preview.querySelector('img').src='assets/city.webp';
   const bounds = citySurveyMap.extent;
   city.update({ stage: steps.length, answers: [], useRefinedModel: true }, null, 'preview');
   city.mountRefinedModel({ bounds, controls: cityExperiment.alignmentControls([], bounds) });
@@ -475,6 +477,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
     if (selected) completed.add(id);
     else completed.delete(id);
     session.tasks[number] = [...completed];
+    if (number===11 && id.startsWith('logged-')) stationGame.prepare(number,session.tasks[11]);
     if (persist) save(done && number===11 && tasksDone() ? stepClock : undefined);
     updateApplyState();
     if(scenario){
@@ -484,7 +487,6 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       }
     }
   }
-  const photoUrl = i => i === 0 ? 'assets/survey-ortho-photo.jpg' : 'assets/survey-' + (i + 1) + '.jpg';
   function kit(body) {
     return { body, chosen, completed, record, signal, at, setMinute, visual: at(session.minute),
       paintFlight: footprints => city?.setFlightFootprints(footprints),
@@ -499,7 +501,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       },
       saveFlightSettings: () => save(),
       locked,
-      photoUrl,
+      photoUrl: () => citySurveyMap.orthophoto,
       done, map:mount,
       trafficCase:()=>session.trafficCase,
       saveTrafficCase(value){
@@ -604,7 +606,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
         updateApplyState();
       }
     });
-  } else if (!isReport && !isSources && !isReference && !isFieldSurvey && !isCoverage) {
+  } else if (!blocked && !isReport && !isSources && !isReference && !isFieldSurvey && !isCoverage) {
     city ??= createCityView();
     city.root.hidden = false;
     mount.append(city.root);
@@ -857,6 +859,7 @@ function renderTraining(module, message = '', cameraView, retainedResult, regist
       ?.focus({preventScroll:isReconstruction||isQuality||isRegistry});
   }
   root.querySelector('#apply')?.addEventListener('click', applyStep);
+  if (!blocked) stationGame.prepare(number,session.tasks[11]);
   game.mount({finished: saved ? finished : 0, city, surveyBounds, fieldSurvey, stepQuiz,
     story: {
       intro:number===1 && !progress && !scopePending && !session.purposeAnswer?.length,
@@ -920,7 +923,12 @@ function render(message,{keepReconstruction=false,registrySelection,finished=0}=
     }
   }
 }
+function loading(message,fraction) {
+  loader.querySelector('p').textContent=message;
+  loader.style.setProperty('--ready',fraction);
+}
 async function start() {
+  loader.dataset.started='true';
   const query = new URLSearchParams(location.search);
   const token = query.get('token');
   if (query.has('ticket')) {
@@ -928,17 +936,18 @@ async function start() {
     if (location.protocol !== 'file:' && location.pathname !== '/entry') {
       location.replace('/entry' + location.search + location.hash);
     } else {
-      root.textContent = '实验空间入口未能处理入场票据，请联系课程管理员检查入口服务。';
+      openFailed('实验空间入口未能处理入场票据，请联系课程管理员检查入口服务。',false);
     }
     return;
   }
   const fromPlatform = query.get('entry') === 'ilab' || Boolean(history.state?.ilabOriginId);
   if (fromPlatform) {
     try {
+      loading('正在连接实验空间，恢复实验进度',.2);
       const connected = await ilabRequest('session');
       if (!connected?.connected || !connected.attempt ||
           (history.state?.ilabOriginId && history.state.ilabOriginId !== connected.attempt.originId)) {
-        root.textContent = '本次实验空间会话已失效，请从课程页面重新进入。';
+        openFailed('本次实验空间会话已失效，请从课程页面重新进入。',false);
         return;
       }
       remote = connected.attempt;
@@ -953,7 +962,7 @@ async function start() {
       session = cityExperiment.migrateProgress(pending.at(-1)?.draft || remote.draft);
       window.addEventListener('online', () => void flush());
     } catch (error) {
-      root.textContent = error.message;
+      openFailed(error.message);
       return;
     }
   } else {
@@ -977,9 +986,31 @@ async function start() {
     render();
     if (location.hash !== '#modules') window.scrollTo(0, 0);
   });
+  const next=Math.min(steps.length,stationBoard.progressOf(session)+1);
+  const home=!modules.some(item=>location.hash===moduleLink(item));
+  const assets=stationGame.prepare(next,session.tasks[11]);
+  loading('正在准备测绘工具和街区图纸',.4);
+  if (home) root.inert=true;
+  // Let the browser paint the loading scene before initializing WebGL.
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  if(next<=4) stationGame.basePlan();
   render();
   if (remote && pending.length) void flush();
+  loading(home?'正在搭建三维街区':'正在恢复实验现场',.68);
+  // A slow background image should never leave the application locked.
+  const ready=home&&city?city.firstPreview:Promise.resolve();
+  let timeout;
+  await Promise.race([
+    Promise.all([assets,ready]),
+    new Promise(resolve=>{timeout=setTimeout(resolve,12000);}),
+  ]);
+  clearTimeout(timeout);
+  loading('正在进入实验',1);
+  await new Promise(resolve=>requestAnimationFrame(resolve));
+  root.inert=false;
+  clearTimeout(slowLoad);
+  loader.remove();
 }
 start().catch(() => {
-  root.textContent = '无法打开实验。请通过本地文件或 HTTPS 地址访问。';
+  openFailed('无法打开实验。请通过本地文件或 HTTPS 地址访问。');
 });

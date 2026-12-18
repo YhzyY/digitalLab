@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Script } from 'node:vm';
 import build from './build-pages.cjs';
 
 const source = build.workerSource();
@@ -10,6 +13,27 @@ const { default: worker } = await import('data:text/javascript;base64,' + Buffer
 const site = 'https://digitalcity-ideal.pages.dev';
 const secret = 'fixture-only-secret';
 const signature = value => createHash('md5').update(value + '110582' + secret).digest('hex').toUpperCase();
+
+test('the Pages build loads the scene bundles and keeps the iLab entry and API routes', t => {
+  const dir=mkdtempSync(join(tmpdir(),'city-pages-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  build.buildPages(dir);
+  const read=file=>readFileSync(join(dir,file),'utf8');
+  const html=read('index.html');
+  const scripts=Array.from(html.matchAll(/<script src="([^"]+)"/g),m=>m[1]);
+  assert.equal(scripts.length,2);
+  assert.match(scripts[0],/^assets\/vendor\/three\./);
+  assert.match(scripts[1],/^lab\.[a-f0-9]{12}\.js$/);
+  for (const name of scripts) new Script(read(name),{filename:name});
+  const styles=Array.from(html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g),m=>m[1]);
+  assert.equal(styles.length,1);
+  assert.match(read(styles[0]),/\.interactive-city/);
+  assert.ok(existsSync(join(dir,'assets/station/studio.webp')));
+  assert.ok(!existsSync(join(dir,'assets/survey-textures.js')));
+  assert.equal(read('_worker.js'),source);
+  const routes=JSON.parse(read('_routes.json'));
+  for(const route of ['/','/entry','/api/*'])assert.ok(routes.include.includes(route));
+});
 
 // Run the same prepared statements and atomic batches as the D1 binding.
 function binding(db) {

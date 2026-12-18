@@ -62,7 +62,7 @@ test('each desk briefing opens and ends with the lead, with the new engineer ask
     });
   }
   const welcome=lines(1,{intro:true});
-  assert.match(welcome[0].text,/大学.*工程师/);
+  assert.match(welcome[0].text,/数字孪生城市.*工程师.*组长/);
   assert.match(welcome.map(l=>l.text).join(''),/西岸/);
   assert.match(lines(2,{scope:'river'})[0].text,/滨水测区/);
   assert.match(lines(2,{scope:'manual'})[0].text,/手动/);

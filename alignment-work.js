@@ -39,7 +39,7 @@ function positionAlignmentLabel(node,[x,y,visible]) {
 }
 
 function mountReconstructionWork({body,city,bounds,controls,cameraView,retainedResult,done,locked,textured,refined,saveTexture,finish}) {
-  const animation=retainedResult||city.mountAlignment({bounds,controls,cameraView,overlays:[],reuseProduct:done||textured});
+  const animation=retainedResult||city.mountAlignment({bounds,controls,cameraView,overlays:[],refined,reuseProduct:done||textured});
   const build=document.createElement('button'), texture=document.createElement('button');
   const refine=document.createElement('button');
   const status=document.createElement('p');

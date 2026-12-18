@@ -58,7 +58,7 @@ globalThis.stationGame = (() => {
       <div class="station-set" aria-hidden="true"></div>
       <header class="lobby-heading"><h1>数字孪生城市实验室</h1><p>多源数据融合与智能态势感知</p></header>
       <div class="scene-tools">${tool('info','实验简介') }${tool('board','任务白板')}${tool('reset','重置当前步骤')}</div>
-      <figure class="hero-preview"><img src="assets/city.webp" alt="搭建完成后的街区俯视图"><figcaption class="visually-hidden">搭建完成后的样例街区</figcaption></figure>
+      <figure class="hero-preview"><img alt="搭建完成后的街区俯视图"><figcaption class="visually-hidden">搭建完成后的样例街区</figcaption></figure>
       <nav id="modules" aria-label="实验模块">${modules.map((m,i)=>{
         const n=countComplete(m), active=target>=m.start && target<=m.end;
         return `<a href="#${m.id}" class="module-entry${active?' active':''}" aria-label="进入${m.name}">
@@ -79,7 +79,7 @@ globalThis.stationGame = (() => {
     const board=()=>stationBoard.open({root,progress,current:0,go:visitTask});
     root.querySelector('[data-use=board]').onclick=board;
     document.addEventListener('keydown',e=>{
-      if(!e.repeat&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='b')board();
+      if(!root.inert&&!e.repeat&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&e.key.toLowerCase()==='b')board();
     },{signal});
     // Finishing a step leaves that step available for review until the student
     // moves on. "Continue" in the lobby should still lead to the open note.
@@ -200,7 +200,7 @@ globalThis.stationGame = (() => {
     const engage=()=>quiz?.pending()?quiz.open(()=>move(true)):move(true);
     const act=()=>{if(!pendingCheck || number!==2)engage();};
     function shortcut(e,surveyBounds){
-      if(e.defaultPrevented||e.repeat||e.altKey||e.metaKey||e.ctrlKey||root.dataset.travel||document.querySelector('dialog[open]'))return;
+      if(root.inert||e.defaultPrevented||e.repeat||e.altKey||e.metaKey||e.ctrlKey||root.dataset.travel||document.querySelector('dialog[open]'))return;
       const key=e.key.toLowerCase(), mode=root.dataset.view;
       if(root.hasAttribute('data-talking')){
         if(key==='b'){e.preventDefault();board();}
@@ -234,7 +234,7 @@ globalThis.stationGame = (() => {
       if(number===2 && !blocked) {
         collect=collectMaterials;
         motion=mountSourceMaterials(root,()=>move(false,true),signal);
-      } else if(!blocked && (place==='studio' || place==='station')){
+      } else if(!blocked && place==='studio'){
         motion=stationMotion.table(root,desk,paper?null:city,signal);
       }
       // Only the framed workspace is a tablet. Desk paper, scale models and the
@@ -280,15 +280,6 @@ globalThis.stationGame = (() => {
         stationStory.show(root,number,story,promptQuiz);
       } else promptQuiz();
       if(city?.root.isConnected)city.requestFrame();
-      // Warm up the board before a quick first completion on a slow network.
-      if (!boardAssets.length) {
-        for (const name of ['board','mark']) {
-          const img=new Image();
-          img.fetchPriority='low';
-          img.src='assets/station/'+name+'.webp';
-          boardAssets.push(img);
-        }
-      }
       if(number===5 && progress>=5){
         // The newly captured orthophoto should stay visible until the student leaves.
         pendingCheck=finished===5?5:0;
@@ -304,7 +295,44 @@ globalThis.stationGame = (() => {
     return {mount,board,fieldGoal};
   }
 
-  const boardAssets=[];
+  // Keep only the current station and its next visit warm. Decode photos
+  // through the browser cache without starting any exercise or its timers.
+  const warmImages=new Map();
+  function prepare(number,logged=[]) {
+    const places=new Set(['studio','board','mark']);
+    const extras={1:'worktop',2:'cabinet',3:'worktop',4:'rtk'};
+    for(const n of [number,number+1]) {
+      if(!tasks[n-1])continue;
+      places.add(tasks[n-1][0]);
+      if(extras[n]) places.add(extras[n]);
+    }
+    if (number===4) places.add('worktop');
+    const background=name=>'assets/station/'+name+'.webp';
+    const images=new Set(Array.from(places,background));
+    if (number===5||number===6) images.add('assets/survey-1.jpg');
+    if (number===10||number===11) {
+      const upcoming=cityInspection.stations.filter(site=>!logged.includes('logged-'+site.id));
+      for (const site of upcoming.slice(0,2)) images.add('assets/inspection/'+site.id+'.jpg');
+    }
+    if (number===17||number===18) {
+      for (const car of cityScenarios.collisionVehicles) images.add('assets/monitoring/'+car.photo);
+    }
+    for (const src of warmImages.keys()) if(!images.has(src)) warmImages.delete(src);
+    const needed=[];
+    for(const src of images) {
+      const critical=src===background('studio')||src===background(tasks[number-1]?.[0]);
+      if(!warmImages.has(src)) {
+        const img=new Image();
+        img.decoding='async';
+        img.fetchPriority=critical?'high':'low';
+        img.src=src;
+        const ready=img.decode().catch(()=>{if(warmImages.get(src)?.img===img) warmImages.delete(src);});
+        warmImages.set(src,{img,ready});
+      }
+      if(critical) needed.push(warmImages.get(src).ready);
+    }
+    return Promise.all(needed);
+  }
   let planSheet;
   // Project the live print or instrument onto four measured corners of the set.
   // Work mode uses flat, full-size controls so picking remains in map coordinates.
@@ -412,7 +440,7 @@ globalThis.stationGame = (() => {
       }
     }
   }
-  return {begin,lobby,basePlan};
+  return {begin,lobby,basePlan,prepare};
 })();
 /* Fixed conversations at the measuring station. Only the current task and
    previously recorded work select lines. Dialogue never awards credit. */

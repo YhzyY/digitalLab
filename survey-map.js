@@ -29,7 +29,11 @@ globalThis.mountSurveyMap = function mountSurveyMap(container, controls, { chose
       <output aria-live="polite"></output>
     </div>`;
   const surface = container.querySelector('.survey-photo__surface');
-  drawSurveyPlan(surface.querySelector('.survey-plan'));
+  const plan=stationGame.basePlan();
+  const print=surface.querySelector('.survey-plan');
+  print.width=plan.width;
+  print.height=plan.height;
+  print.getContext('2d').drawImage(plan,0,0);
   const box = surface.querySelector('.survey-photo__box');
   const status = controls.querySelector('output');
   const actions = controls.querySelector('.survey-photo__actions');

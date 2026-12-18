@@ -28,9 +28,11 @@ globalThis.createCityView = function createCityView() {
     clearTimeout(settleTimer);
     settleTimer=setTimeout(request,240);
   }
-  let renderer, scene, camera, monitor, city, sun, ground;
+  let renderer, scene, camera, monitor, city;
   let visual = { stage: 0, answers: [] }, preview = false, streetTarget = null, onPick, monitorCanvas = null, monitorCtx = null;
-  let raf = 0, last = 0, lastMonitor = -Infinity, drag = null, tagKey = '', shadowKey = '', preset = '';
+  let raf = 0, last = 0, lastMonitor = -Infinity, drag = null, tagKey = '', preset = '';
+  let presented;
+  const firstPreview=new Promise(resolve=>{presented=resolve;});
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let playing = !reduced, previewPlaying = !reduced;
   const start = { azimuth: .23, elevation: .86, zoom: 1, shiftY: 0, street: false, x: -15, y: 4, z: 17 };
@@ -47,9 +49,8 @@ globalThis.createCityView = function createCityView() {
     renderer.setClearColor(0x000000, 0);
     renderer.localClippingEnabled = true;
     renderer.outputColorSpace = T.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.type = T.PCFShadowMap;
+    root.style.background='linear-gradient(155deg,#f1f7f7,#dcebee)';
+    document.addEventListener('visibilitychange',()=>{last=0; if(!document.hidden) request();});
     scene = new T.Scene();
     camera = new T.PerspectiveCamera(30, 1, .3, 2500);
     monitor = new T.PerspectiveCamera(58, 16 / 9, .25, 1300);
@@ -57,20 +58,9 @@ globalThis.createCityView = function createCityView() {
     const fill = new T.DirectionalLight('#eaf5ff', .48);
     fill.position.set(100, 100, 70);
     scene.add(fill);
-    sun = new T.DirectionalLight('#fff2d9', 2.2);
+    const sun = new T.DirectionalLight('#fff2d9', 2.2);
     sun.position.set(-126, 230, 104);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -210, right: 210, top: 193, bottom: -193, near: 1, far: 530 });
-    sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.normalBias = .18;
-    sun.shadow.bias = -.00025;
     scene.add(sun);
-    ground = new T.Mesh(new T.PlaneGeometry(2000, 2000), new T.ShadowMaterial({ opacity: .14 }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -5.28;
-    ground.receiveShadow = true;
-    scene.add(ground);
     city = createCitySimulation(scene);
     root.dataset.modelReady = 'true';
   }
@@ -184,11 +174,6 @@ globalThis.createCityView = function createCityView() {
       cutPlanes.forEach((plane, i) => plane.constant = offsets[i]);
     }
     if (renderer) renderer.clippingPlanes = bounds ? cutPlanes : [];
-    if (ground) {
-      ground.scale.set(bounds ? (bounds.maxX-bounds.minX)/2000 : 1, bounds ? (bounds.maxZ-bounds.minZ)/2000 : 1, 1);
-      ground.position.x = bounds ? (bounds.minX+bounds.maxX)/2 : 0;
-      ground.position.z = bounds ? (bounds.minZ+bounds.maxZ)/2 : 0;
-    }
     root.dataset.scope = key;
     Object.assign(pose, overview());
   }
@@ -196,6 +181,7 @@ globalThis.createCityView = function createCityView() {
   function setOperation(op) {
     operation = op;
     if (!scene) return;
+    if (!workMarker && !op) return;
     if (!workMarker) {
       workMarker = new T.Mesh(new T.RingGeometry(2, 3.2, 36), new T.MeshBasicMaterial({
         color: '#f18794', transparent: true, opacity: .86, side: T.DoubleSide, depthTest: false,
@@ -214,8 +200,6 @@ globalThis.createCityView = function createCityView() {
         anchor = [b.minX + (b.maxX-b.minX) * (.12 + .76*progress),
           b.minZ + (b.maxZ-b.minZ) * (.5 + .32*Math.sin(progress * 3*Math.PI))];
       }
-      const device = city?.devicePoint(op.kind);
-      if (device) anchor = [device[0], device[2]];
       const point = op.position || anchor;
       const x = point.x ?? point[0] ?? anchor[0];
       const z = point.z ?? point[2] ?? point[1] ?? anchor[1];
@@ -472,6 +456,51 @@ globalThis.createCityView = function createCityView() {
         root.hotspots.push({ id: m.id, x, y });
     });
   }
+  // On software WebGL, keep the stationary model's color AND depth between
+  // traffic frames. Moving vehicles still pass behind buildings and trees.
+  let backdrop;
+  function drawCity(moving) {
+    const cacheable=softwareRenderer && visual.scenario?.number>=15 && !moving &&
+      alignment?.modelKind()==='refined' && !tableLift && canvas.width*canvas.height<=2500000;
+    if (!cacheable) {
+      renderer.render(scene,camera);
+      return;
+    }
+    if (!backdrop) {
+      const target=new T.WebGLRenderTarget(canvas.width,canvas.height,{
+        depthTexture:new T.DepthTexture(canvas.width,canvas.height),
+        colorSpace:T.SRGBColorSpace, minFilter:T.NearestFilter,magFilter:T.NearestFilter,
+      });
+      const quad=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+        uniforms:{base:{value:target.texture},depthMap:{value:target.depthTexture}},
+        depthFunc:T.AlwaysDepth, toneMapped:false,
+        vertexShader:'varying vec2 p; void main(){p=uv;gl_Position=vec4(position.xy,0.,1.);}',
+        fragmentShader:'varying vec2 p; uniform sampler2D base; uniform highp sampler2D depthMap;\n'+
+          'void main(){ gl_FragDepth=texture2D(depthMap,p).x; gl_FragColor=texture2D(base,p);\n'+
+          '#include <colorspace_fragment>\n}',
+      }));
+      quad.frustumCulled=false;
+      quad.renderOrder=-1000;
+      quad.visible=false;
+      scene.add(quad);
+      backdrop={target,quad,view:new T.Matrix4(),projection:new T.Matrix4()};
+    }
+    const {target,quad,view,projection}=backdrop;
+    if (target.width!==canvas.width || target.height!==canvas.height ||
+        !view.equals(camera.matrixWorldInverse) || !projection.equals(camera.projectionMatrix)) {
+      target.setSize(canvas.width,canvas.height);
+      renderer.setRenderTarget(target);
+      renderer.render(alignment.group,camera);
+      renderer.setRenderTarget(null);
+      view.copy(camera.matrixWorldInverse);
+      projection.copy(camera.projectionMatrix);
+    }
+    alignment.group.visible=false;
+    quad.visible=true;
+    renderer.render(scene,camera);
+    quad.visible=false;
+    alignment.group.visible=true;
+  }
   function showMonitor(time, width, height, dpr) {
     if (!monitorCanvas || !monitorCtx || !monitorCanvas.isConnected || time - lastMonitor < 110)
       return;
@@ -481,18 +510,15 @@ globalThis.createCityView = function createCityView() {
       return;
     const station=cityScenarios.sites.C.station;
     const [x,y,z]=station.anchor;
-    const p = visual.scenario ? {eye:station.position,target:[x+12,y+1,z]} : city.cameraPose();
-    monitor.position.fromArray(p.eye);
-    monitor.lookAt(...p.target);
+    monitor.position.fromArray(station.position);
+    monitor.lookAt(x+12,y+1,z);
     monitor.aspect = w / h;
     monitor.updateProjectionMatrix();
     renderer.setViewport(0, 0, w, h);
     renderer.setScissor(0, 0, w, h);
     renderer.setScissorTest(true);
     renderer.setClearColor('#bbdff1', 1);
-    if(!visual.scenario)city.monitorTraffic(true);
     renderer.render(scene, monitor);
-    if(!visual.scenario)city.monitorTraffic(false);
     if (monitorCanvas.width !== 480 || monitorCanvas.height !== 270) {
       monitorCanvas.width = 480;
       monitorCanvas.height = 270;
@@ -503,7 +529,17 @@ globalThis.createCityView = function createCityView() {
     renderer.setClearColor(0x000000, 0);
     renderer.setViewport(0, 0, width, height);
   }
+  // Control points affect the alignment exercise. The finished surface is
+  // shared by every view of the same measured extent.
+  const extentKey=({minX,minZ,maxX,maxZ})=>[minX,minZ,maxX,maxZ].join(',');
   function clearAlignment({discard=false}={}) {
+    if (backdrop) {
+      backdrop.quad.removeFromParent();
+      backdrop.quad.geometry.dispose();
+      backdrop.quad.material.dispose();
+      backdrop.target.dispose();
+      backdrop=null;
+    }
     registry?.dispose(); registry=null;
     canvas.style.cursor='';
     if (discard) {
@@ -513,7 +549,10 @@ globalThis.createCityView = function createCityView() {
     if (!alignment) return;
     if (!discard&&(alignment.restoringProduct()||['textured','refined'].includes(alignment.modelKind()))) {
       reconstructionCache.get(cacheSlot)?.scene.dispose();
-      reconstructionCache.set(cacheSlot,{scene:alignment,key:JSON.stringify([alignmentOptions.bounds,alignmentOptions.controls]),
+      reconstructionCache.set(cacheSlot,{scene:alignment,key:extentKey(alignmentOptions.bounds),
+        refined:alignment.restoringProduct()
+          ? Boolean(alignmentOptions.operational||alignmentOptions.refined)
+          : alignment.modelKind()==='refined',
         pose:{...pose}});
       alignment.setVisible(false);
     } else alignment.dispose();
@@ -537,41 +576,47 @@ globalThis.createCityView = function createCityView() {
       alignmentOptions.overlays.forEach(node=>node.remove());
     } else {
       clearAlignment();
-      const cacheKey=JSON.stringify([options.bounds,options.controls]);
+      const cacheKey=extentKey(options.bounds);
       cacheSlot=preview?'showcase':'survey';
-      let cached=reconstructionCache.get(cacheSlot);
-      if (options.operational && cached?.key!==cacheKey) {
+      // Full-block work can share the lobby model only after the student has
+      // refined it. Resuming between texture mapping and refinement needs the raw texture.
+      const refined=Boolean(options.operational||options.refined);
+      const matching=slot=>{
+        const entry=reconstructionCache.get(slot);
+        return entry?.key===cacheKey && entry.refined===refined ? entry : null;
+      };
+      let cached=options.reuseProduct && matching(cacheSlot);
+      if (options.reuseProduct && refined && !cached) {
         const otherSlot=preview?'survey':'showcase';
-        const other=reconstructionCache.get(otherSlot);
-        if (other?.key===cacheKey && other.scene.modelKind()==='refined') {
-          cacheSlot=otherSlot;
-          cached=other;
-        }
+        cached=matching(otherSlot);
+        if (cached) cacheSlot=otherSlot;
       }
-      if (!options.reuseProduct || cached?.key!==cacheKey) cached=null;
       if (cached) {
         alignment=cached.scene;
         alignment.setVisible(true);
         reconstructionCache.delete(cacheSlot);
       } else {
-        reconstructionCache.get(cacheSlot)?.scene.dispose();
-        reconstructionCache.delete(cacheSlot);
+        if (options.reuseProduct) {
+          reconstructionCache.get(cacheSlot)?.scene.dispose();
+          reconstructionCache.delete(cacheSlot);
+        }
         alignment=createAlignmentScene({...options,scene,trees:city.surveyTrees,clipPlanes:cutPlanes,request,softwareRenderer});
       }
       if (!options.operational) {
         const {cameraView}=options;
-        Object.assign(pose,cameraView?.scopeKey===scopeKey ? cameraView.pose : cached?.pose||{...overview(),y:22});
+        // A cached lobby model has its own camera. Start student work in the survey pose.
+        const surveyPose=cacheSlot==='survey' ? cached?.pose : null;
+        cacheSlot='survey';
+        Object.assign(pose,cameraView?.scopeKey===scopeKey ? cameraView.pose : surveyPose||{...overview(),y:22});
       }
     }
     alignmentOptions=options;
     if (options.operational) {
       delete root.dataset.alignment;
       alignment.basemap.remove();
-      alignment.colorCanvas.remove();
     } else {
       root.dataset.alignment='true';
       canvas.before(alignment.basemap);
-      canvas.after(alignment.colorCanvas);
     }
     renderer.clippingPlanes=options.operational&&bounds?cutPlanes:[];
     root.dataset.basemap=options.operational?'refined':'aerial';
@@ -594,6 +639,7 @@ globalThis.createCityView = function createCityView() {
         error.className='city-error';
         error.setAttribute('role','alert');
         error.textContent='无法加载街区的航拍纹理，请刷新页面重试。';
+        if(preview)presented(false);
         owner.overlays.push(error);
         root.append(error);
       }
@@ -603,7 +649,8 @@ globalThis.createCityView = function createCityView() {
 
   function draw(time) {
     raf = 0;
-    if (!renderer || !root.isConnected) {
+    if (!renderer || !root.isConnected || document.hidden ||
+        (app.hasAttribute('data-talking') && app.dataset.place!=='studio' && root.dataset.alignmentModel==='refined')) {
       last = 0;
       return;
     }
@@ -612,12 +659,13 @@ globalThis.createCityView = function createCityView() {
       last = 0;
       return;
     }
+    if (preview && alignment?.restoringProduct()) return;
     const moving=!!drag||!!cameraTransition||time<interactionUntil;
     // Software renderers use fewer pixels during movement, then restore the settled view.
     const dpr = Math.min(softwareRenderer?(moving?.55:1.15):1.5, devicePixelRatio || 1);
     if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
-      renderer.setPixelRatio(dpr);
-      renderer.setSize(width, height, false);
+      renderer.setDrawingBufferSize(width, height, dpr);
+      renderer.setViewport(0, 0, width, height);
     }
     const dt = last ? Math.min(.1, (time - last) / 1000) : 0;
     last = time;
@@ -625,7 +673,7 @@ globalThis.createCityView = function createCityView() {
     if (preview && active && !drag)
       showcase.azimuth += dt * .036;
     advanceCamera(time);
-    const tabletop = !preview && (tableLift!==null || root.closest('.playing[data-view="room"]:is([data-place="studio"],[data-place="station"])'));
+    const tabletop = !preview && (tableLift!==null || root.closest('.playing[data-view="room"][data-place="studio"]'));
     positionCamera(width, height, tabletop);
     if(focusStarted===null&&!cameraTransition)focusStarted=time;
     const focus=visual.scenario?.stationFocus;
@@ -633,24 +681,19 @@ globalThis.createCityView = function createCityView() {
     const frame=focus?{...visual,scenario:{...visual.scenario,showFocus:focused,showGuide:focus.mode==='select'&&!cameraTransition}}:visual;
     const pulse=focused&&!reduced ? .5+.5*Math.cos((time-focusStarted)*Math.PI*2/1600) : 1;
     if(focused)pins.style.setProperty('--device-pulse',pulse.toFixed(3));
-    const report = city.update(frame, active ? dt : 0, preview, !!monitorCanvas?.isConnected,pulse);
-    const sk = report.visible.join(',') + visual.answers?.slice(0, 11).join('|');
-    if (sk !== shadowKey) {
-      renderer.shadowMap.needsUpdate = true;
-      shadowKey = sk;
-    }
-    ground.visible = report.stage >= 8 && !visual.useRefinedModel;
-    root.style.background = ground.visible ? 'linear-gradient(155deg,#bceaff 0%,#92d9f7 54%,#b5e5f8 100%)' : 'linear-gradient(155deg,#f1f7f7,#dcebee)';
+    const report = city.update(frame, active ? dt : 0, preview, pulse);
     const alignmentMoving=alignment?.update(time);
     const registryMoving=registry?.update(time,camera,width,height);
     let alignmentFeedback=false;
     if (alignment) {
       alignment.projectProductColors(camera,width,height,softwareRenderer&&moving);
-      root.dataset.alignmentModel=alignment.modelKind();
+      if (root.dataset.alignmentModel!==alignment.modelKind()) root.dataset.alignmentModel=alignment.modelKind();
     }
     if (alignment&&!alignmentOptions.operational) {
-      alignment.projectBasemap(camera,width,height);
-      root.dataset.alignmentTethers=alignment.tetherLengths().map(length=>length.toFixed(2)).join(',');
+      if (!alignmentOptions.reuseProduct) {
+        alignment.projectBasemap(camera,width,height);
+        root.dataset.alignmentTethers=alignment.tetherLengths().map(length=>length.toFixed(2)).join(',');
+      }
       const project=vector=>{
         point.copy(vector).project(camera);
         return [(point.x*.5+.5)*width,(.5-point.y*.5)*height,
@@ -662,7 +705,8 @@ globalThis.createCityView = function createCityView() {
       alignmentFeedback=alignmentOptions.updateSequence?.(alignment.sequence(),project,time);
     }
     showMonitor(time, width, height, dpr);
-    renderer.render(scene, camera);
+    drawCity(moving);
+    if (preview && alignment?.modelKind()==='refined') presented(true);
     let markers = report.markers.filter(({point: [x, , z]}) => !bounds ||
       (x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ));
     if (tabletop && visual.scenario?.number===19) {
@@ -678,7 +722,10 @@ globalThis.createCityView = function createCityView() {
       point: workMarker.position.toArray(), text: operation.label, step: operation.step,
     });
     updatePins(markers, width, height);
-    Object.assign(root.dataset, { visualStep: String(visual.stage), layers: report.visible.join(','), vehicles: String(report.count), firstVehiclePosition: report.first, dronePosition: report.dronePosition?.join(',') || '', waterHeight: report.waterHeight.toFixed(2), roadDepth: String(report.depth), markers: markers.map(m => m.text).join(' | ') });
+    const stats={visualStep:String(visual.stage),layers:report.visible.join(','),vehicles:String(report.count),
+      firstVehiclePosition:report.first,dronePosition:report.dronePosition?.join(',')||'',
+      markers:markers.map(m=>m.text).join(' | ')};
+    for(const key in stats) if(root.dataset[key]!==stats[key])root.dataset[key]=stats[key];
     if (report.incidentMoving || alignmentMoving || registryMoving || alignmentFeedback || cameraTransition || (focused&&!reduced) || active && (preview || report.animated) || monitorCanvas?.isConnected)
       request();
   }
@@ -805,14 +852,19 @@ globalThis.createCityView = function createCityView() {
     init();
   }
   catch (e) {
+    presented(false);
     console.error('三维场景初始化失败', e);
     const error = root.querySelector('.city-error');
     error.hidden = false;
     error.textContent = '无法打开三维场景，请检查浏览器的图形加速设置。';
   }
-  new ResizeObserver(request).observe(root);
+  const resize=new ResizeObserver(request);
+  resize.observe(root);
+  resize.observe(canvas);
+  const app=document.getElementById('app');
+  new MutationObserver(request).observe(app,{attributes:true,attributeFilter:['data-view','data-talking']});
   toolbar();
-  return { root, update(next, pick, mode = 'training', road = null) {
+  return { root, firstPreview, update(next, pick, mode = 'training', road = null) {
       const wasPreview = preview;
       preview = mode === 'preview';
       if (preview || next.stage !== visual.stage) setOperation(null);

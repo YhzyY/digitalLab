@@ -10,13 +10,10 @@ const { LabError, productionClient, createAttempt, currentAttempt, summary, prog
 const cookie = 'city_ilab';
 const sessionSeconds = 7 * 24 * 3600;
 const fileLimit = 5 * 1024 * 1024;
-const staticFiles = new Set([
-  'station-board.js', 'station.js', 'station.css', 'instruments.css', 'station-motion.js', 'station-quiz.js', 'station-work.css',
-  'report-data.js', 'report-editor.js', 'report-pdf.js', 'report.css', 'traffic-incident.js', 'flood-incident.js',
-  'index.html', 'lab.js', 'lab.css', 'survey-work.js', 'survey-work.css', 'monitoring-work.js',
-  'reconstruction-renderer.js', 'quality-work.js', 'registry-data.js', 'registry-scene.js', 'registry-work.js',
-  'inspection.js', 'scenarios.js', 'fire-scene.js', 'scenario-scene.js', 'scope.js', 'engineering-maps.js', 'source-materials.js', 'reference-work.js', 'field-survey.js', 'coverage-work.js', 'alignment-scene.js', 'alignment-work.js', 'survey-plan.js', 'survey-map.js', 'survey-map.css', 'fieldwork.js', 'fieldwork.css', 'city-view.js', 'city-simulation.js', 'traffic.js', 'experiment.js',
-]);
+// Keep the local allowlist in sync with the public scripts and styles in the page.
+const page = readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const staticFiles = new Set(['index.html', ...Array.from(
+  page.matchAll(/(?:src|href)="([\w.-]+\.(?:js|css))"/g), match => match[1])]);
 const fileTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.svg':'image/svg+xml',
@@ -200,6 +197,16 @@ function createApp({ client, stateFile = defaultStateFile(), title = process.env
       const info = statSync(file);
       if (!info.isFile()) throw new LabError('找不到网页。', 404);
       const headers = { 'Content-Type': fileTypes[ext], 'Cache-Control': 'no-store', 'Content-Length': info.size };
+      // Only public static files may be reused. Ticket, HTML and API responses stay private.
+      if (ext !== '.html') {
+        const etag = 'W/"' + info.size.toString(16) + '-' + info.mtimeMs.toString(16) + '"';
+        headers['Cache-Control'] = 'no-cache';
+        headers.ETag = etag;
+        if (!req.headers.range && req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {'Cache-Control':'no-cache', ETag:etag});
+          return res.end();
+        }
+      }
       const media = fileTypes[ext].startsWith('video/');
       if (media) headers['Accept-Ranges'] = 'bytes';
       let slice;

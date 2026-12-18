@@ -13,6 +13,25 @@ require('../flood-incident.js');
 require('../scenario-scene.js');
 require('../city-simulation.js');
 
+test('switching tasks keeps the drone and traffic live and lets static scenes rest',()=>{
+  const scene=new THREE.Scene(),sim=createCitySimulation(scene);
+  const view={useRefinedModel:true,answers:[]};
+  const preview=sim.update(view,0,true);
+  assert.equal(preview.count,48);
+  assert.notEqual(sim.update(view,.1,true).first,preview.first);
+  const flight={cadBasemap:true,stage:5,answers:[]};
+  const start=sim.update(flight,0,false);
+  assert.equal(start.count,0);
+  assert.ok(start.animated);
+  assert.notDeepEqual(sim.update(flight,.1,false).dronePosition,start.dronePosition);
+  const step=number=>sim.update({...view,scenario:{number,tasks:{}}},.1,false);
+  assert.equal(step(11).animated,false);
+  assert.equal(scene.getObjectByName('drone').visible,false);
+  assert.equal(step(16).count,80);
+  assert.equal(step(16).animated,true);
+  assert.equal(step(14).animated,false);
+});
+
 function sceneTraffic(){
   const scene=new THREE.Scene(),simulation=createCitySimulation(scene);
   const view={...cityExperiment.visual([],0),stage:15,useRefinedModel:true,scenario:{number:15,tasks:{}}};

@@ -2,6 +2,8 @@
 
 在 Chrome 或 Edge 打开 [index.html](index.html) 即可进入实验首页。页面使用原生 HTML、CSS、JavaScript 和随项目提供的 Three.js r186。运行时可离线使用。
 
+首次打开时，加载页会显示测绘站、图纸和三维街区的准备进度。首页就绪后，实验按学生的进度提前读取当前和下一步用到的场景素材。预加载不会代替学生操作、计分或提交实验记录。
+
 ## 在滨河测绘站做实验
 
 从首页进入实验，你将扮演一名刚毕业的工程师，在滨河测绘站接手数字孪生街区项目。点击画面或按 `E`、空格、回车推进固定对白，按左方向键回看，按 `Esc` 跳过。对白结束后，点击金色标记或按 `E` 使用面前的工具。左上角显示地点和目标，点开可回看对话、查看说明或重置当前步骤。按 `M` 看街区地图，按 `Esc` 收起工具或退出弹窗。右上角的小房子直接返回首页。点击空心圆清单图标打开任务白板，旁边的左右箭头可跨环节切换。未完成前序任务时，右箭头置灰。
@@ -38,7 +40,7 @@
 
 ### 在已有 Cloudflare Pages 项目发布
 
-1. 在项目根目录运行 `node scripts/build-pages.cjs`。产物 `dist/` 包含网页、资源和单文件 `_worker.js`。无需安装构建依赖。
+1. 在项目根目录运行 `node scripts/build-pages.cjs`。产物 `dist/` 包含合并后的网页脚本、样式、资源和单文件 `_worker.js`。无需安装构建依赖。使用 Git 自动部署时，由 Pages 在构建时生成 `dist/`，无需提交该目录。`output/` 中的设计图和演示视频不参与构建。
 2. 在 Cloudflare 控制台创建 D1 数据库（例如 `digitalcity-ilab`）。打开该库的 Console，执行 [schema.sql](cloudflare/schema.sql) 中的建表语句。可逐条执行。
 3. 打开 **Workers & Pages → digitalcity-ideal → Settings → Bindings**，在 Production 添加 D1 database 绑定，变量名为 `DB`，选择上一步的数据库。
 4. 在 Production 的 Variables and Secrets 添加 Secret，名称为 `ILAB_SECRET`，值填本课程当前的正式密钥。Worker 在运行时从该绑定读取密钥。可选变量 `ILAB_TITLE` 用于指定回传的课程名称。
@@ -54,4 +56,4 @@
 
 运行 `node --test scripts/*.test.cjs` 验证课程操作、签名与回传结构。Node.js 22.13 或更新版本可另运行 `node --test scripts/pages.test.mjs`，用 SQLite 和模拟的实验空间响应验证部署包内的 Worker。
 
-街区由 city-simulation.js 生成，city-view.js 负责渲染、相机和设备取景。Three.js 的许可见 [MIT 许可](assets/vendor/THREE-LICENSE.txt)。
+街区模型由 `alignment-scene.js` 与 `reconstruction-renderer.js` 构建。`city-simulation.js` 负责航测、车流和事件仿真，`city-view.js` 负责渲染、相机和设备取景。Three.js 的许可见 [MIT 许可](assets/vendor/THREE-LICENSE.txt)。
